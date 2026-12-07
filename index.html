@@ -252,7 +252,8 @@ var OAC = (function () {
   }
 
   function growingDegreeDays(tmin, tmax, tb, tu) {
-    return Math.max(0.0, 0.5 * (clamp(tmax, tb, tu) + clamp(tmin, tb, tu)) - tb);
+    // AquaCrop Method 3: Tmax clamped to [tb, tu], Tmin capped at tu, mean floored at tb
+    return Math.max(0.5 * (clamp(tmax, tb, tu) + Math.min(tmin, tu)), tb) - tb;
   }
   function waterStressCoefficient(dRel, pUp, pLo, f) {
     if (dRel <= pUp) return 1.0;

@@ -11,30 +11,30 @@ productivity framework published in FAO Irrigation and Drainage Paper No. 66
 2009; Hsiao et al., 2009). Where the implementation simplifies or departs from the
 published AquaCrop algorithms, this is stated explicitly (Section 11).
 
-Notation: the subscript $t$ indexes days, $l = 1,\dots,L$ indexes soil compartments
-from the surface downward. Water depths and fluxes are in mm (mm d$^{-1}$),
-volumetric water content $\theta$ in m$^3$ m$^{-3}$, depths $z$ in m, temperatures
-in °C and thermal time in growing degree days (GDD, °C d). Day $t = 0$ is the sowing
-date. $\operatorname{clip}(x, a, b) = \min(\max(x, a), b)$.
+Notation: the subscript $`t`$ indexes days, $`l = 1,\dots,L`$ indexes soil compartments
+from the surface downward. Water depths and fluxes are in mm (mm d$`^{-1}`$),
+volumetric water content $`\theta`$ in m$`^3`$ m$`^{-3}`$, depths $`z`$ in m, temperatures
+in °C and thermal time in growing degree days (GDD, °C d). Day $`t = 0`$ is the sowing
+date. $`\mathrm{clip}(x, a, b) = \min(\max(x, a), b)`$.
 
 ---
 
 ## 1. State vector and model structure
 
-The model state at the end of day $t$ is
+The model state at the end of day $`t`$ is
 
-$$
+```math
 \mathbf{S}_t = \left(\boldsymbol{\theta}_t,\; GDD_t,\; CC_t,\; Z_{r,t},\; B_t,\; HI_t\right),
 \qquad \boldsymbol{\theta}_t = (\theta_{1,t}, \dots, \theta_{L,t}),
 \tag{1}
-$$
+```
 
-where $\boldsymbol{\theta}_t$ is the water content of $L = 10$ soil compartments,
-$GDD_t$ cumulative thermal time since sowing, $CC_t$ green canopy cover (fraction of
-ground), $Z_{r,t}$ effective rooting depth, $B_t$ cumulative above-ground dry biomass
-and $HI_t$ the harvest index. Auxiliary states are the actual maximum canopy reached
-$CC_{x,\mathrm{act}}$, the pollination factor $K_{\mathrm{pol}}$, and the Stage-1
-evaporation store $W_{\mathrm{surf}}$.
+where $`\boldsymbol{\theta}_t`$ is the water content of $`L = 10`$ soil compartments,
+$`GDD_t`$ cumulative thermal time since sowing, $`CC_t`$ green canopy cover (fraction of
+ground), $`Z_{r,t}`$ effective rooting depth, $`B_t`$ cumulative above-ground dry biomass
+and $`HI_t`$ the harvest index. Auxiliary states are the actual maximum canopy reached
+$`CC_{x,\mathrm{act}}`$, the pollination factor $`K_{\mathrm{pol}}`$, and the Stage-1
+evaporation store $`W_{\mathrm{surf}}`$.
 
 Each day is computed in the following order: (i) thermal time and phenology,
 (ii) root depth, (iii) irrigation decision, (iv) runoff and infiltration,
@@ -44,100 +44,106 @@ harvest index, (xi) mass-balance check.
 
 ## 2. Thermal time and phenology
 
-Daily thermal time follows FAO-66 Method 3 (McMaster & Wilhelm, 1997, their
-Method 2 with both extremes clamped), in which both daily extremes are clamped to
-the interval $[T_{\mathrm{base}}, T_{\mathrm{upper}}]$ before averaging:
+Daily thermal time follows AquaCrop's Method 3 (Raes et al., 2009; see also
+McMaster & Wilhelm, 1997). The daily maximum is clamped to
+$`[T_{\mathrm{base}}, T_{\mathrm{upper}}]`$, the daily minimum is capped at
+$`T_{\mathrm{upper}}`$ only, and the resulting mean is not allowed to fall below
+$`T_{\mathrm{base}}`$:
 
-$$
-\Delta GDD_t = \max\!\left(0,\; \frac{T^{*}_{\max,t} + T^{*}_{\min,t}}{2} - T_{\mathrm{base}}\right),
-\quad
-T^{*}_{\cdot,t} = \operatorname{clip}(T_{\cdot,t},\, T_{\mathrm{base}},\, T_{\mathrm{upper}}),
+```math
+T^{*}_{\max,t} = \min\!\left(\max(T_{\max,t},\, T_{\mathrm{base}}),\, T_{\mathrm{upper}}\right),
+\qquad
+T^{*}_{\min,t} = \min(T_{\min,t},\, T_{\mathrm{upper}}),
+```
+
+```math
+\Delta GDD_t = \max\!\left(\frac{T^{*}_{\max,t} + T^{*}_{\min,t}}{2},\; T_{\mathrm{base}}\right) - T_{\mathrm{base}},
 \qquad GDD_t = GDD_{t-1} + \Delta GDD_t .
 \tag{2}
-$$
+```
 
 Thermal time accumulates from sowing until physiological maturity
-($GDD_t \ge GDD_{\mathrm{mat}}$), after which the crop is harvested and the soil is
-simulated as bare fallow. Emergence occurs when $GDD_t \ge GDD_{\mathrm{em}}$, at
-which point $CC = CC_0$.
+($`GDD_t \ge GDD_{\mathrm{mat}}`$), after which the crop is harvested and the soil is
+simulated as bare fallow. Emergence occurs when $`GDD_t \ge GDD_{\mathrm{em}}`$, at
+which point $`CC = CC_0`$.
 
 The effective rooting depth expands linearly in thermal time from emergence to the
-time of maximum rooting depth $GDD_{\mathrm{rx}}$:
+time of maximum rooting depth $`GDD_{\mathrm{rx}}`$:
 
-$$
+```math
 Z_{r,t} = Z_{r,0} + (Z_{r,x} - Z_{r,0})\,
-\operatorname{clip}\!\left(\frac{GDD_t - GDD_{\mathrm{em}}}{GDD_{\mathrm{rx}} - GDD_{\mathrm{em}}},\,0,\,1\right),
+\mathrm{clip}\!\left(\frac{GDD_t - GDD_{\mathrm{em}}}{GDD_{\mathrm{rx}} - GDD_{\mathrm{em}}},\,0,\,1\right),
 \qquad Z_{r,t} \in [Z_{r,0}, Z_{r,x}],
 \tag{3}
-$$
+```
 
-with $Z_{r,x}$ capped at the soil depth $Z_{\max}$.
+with $`Z_{r,x}`$ capped at the soil depth $`Z_{\max}`$.
 
 ## 3. Soil discretisation
 
-The soil profile of depth $Z_{\max}$ is divided into $L = 10$ compartments of equal
+The soil profile of depth $`Z_{\max}`$ is divided into $`L = 10`$ compartments of equal
 thickness
 
-$$
+```math
 \Delta z = Z_{\max}/L, \qquad
 S_t = 1000\,\Delta z \sum_{l=1}^{L} \theta_{l,t}\quad[\mathrm{mm}].
 \tag{4}
-$$
+```
 
 Each compartment has the soil's saturation, field-capacity and permanent wilting
-point contents $\theta_{\mathrm{SAT}} > \theta_{\mathrm{FC}} > \theta_{\mathrm{PWP}}$
-and saturated hydraulic conductivity $K_{\mathrm{sat}}$ (mm d$^{-1}$). Initial water
-content is uniform, $\theta_{l,0} = \theta_{\mathrm{PWP}} + w_0(\theta_{\mathrm{FC}} - \theta_{\mathrm{PWP}})$,
-$w_0 \in [0,1]$. For root-zone quantities a compartment contributes its overlap
-length $\lambda_l(Z_r) = \max(0, \min(l\Delta z, Z_r) - (l-1)\Delta z)$.
+point contents $`\theta_{\mathrm{SAT}} > \theta_{\mathrm{FC}} > \theta_{\mathrm{PWP}}`$
+and saturated hydraulic conductivity $`K_{\mathrm{sat}}`$ (mm d$`^{-1}`$). Initial water
+content is uniform, $`\theta_{l,0} = \theta_{\mathrm{PWP}} + w_0(\theta_{\mathrm{FC}} - \theta_{\mathrm{PWP}})`$,
+$`w_0 \in [0,1]`$. For root-zone quantities a compartment contributes its overlap
+length $`\lambda_l(Z_r) = \max(0, \min(l\Delta z, Z_r) - (l-1)\Delta z)`$.
 
 ## 4. Irrigation
 
-Irrigation $I_t$ is decided from the start-of-day root-zone depletion $D_{r}$
+Irrigation $`I_t`$ is decided from the start-of-day root-zone depletion $`D_{r}`$
 (Eq. 11) and applies only between sowing and maturity:
 
-$$
+```math
 I_t =
 \begin{cases}
 0 & \text{rainfed},\\[2pt]
-D_{r,t}\;\mathbb{1}\!\left[D_{r,t} > \phi\,TAW_t\right] & \text{net requirement (refill to FC; default } \phi = 0.10),\\[2pt]
+D_{r,t}\;\mathbf{1}\!\left[D_{r,t} > \phi\,TAW_t\right] & \text{net requirement (refill to FC; default } \phi = 0.10),\\[2pt]
 \min\!\left(0.5\,ET_{c,\mathrm{pot},t-1},\; D_{r,t}\right) & \text{deficit (50 \%)},
 \end{cases}
 \tag{5}
-$$
+```
 
-where $ET_{c,\mathrm{pot}} = ET_o\,K_{c,\mathrm{Tr},x}\,CC^{*} + E_{\mathrm{pot}}$ is the
+where $`ET_{c,\mathrm{pot}} = ET_o\,K_{c,\mathrm{Tr},x}\,CC^{*} + E_{\mathrm{pot}}`$ is the
 previous day's unstressed crop evapotranspiration.
 
 ## 5. Surface runoff, infiltration and drainage
 
 ### 5.1 Curve-number runoff with antecedent moisture
 
-The USDA-SCS curve number for average antecedent moisture, $CN_{II}$, is converted
-to dry ($CN_I$) and wet ($CN_{III}$) conditions (Hawkins-type approximations):
+The USDA-SCS curve number for average antecedent moisture, $`CN_{II}`$, is converted
+to dry ($`CN_I`$) and wet ($`CN_{III}`$) conditions (Hawkins-type approximations):
 
-$$
+```math
 CN_I = \frac{CN_{II}}{2.281 - 0.01281\,CN_{II}}, \qquad
 CN_{III} = \frac{CN_{II}}{0.427 + 0.00573\,CN_{II}} .
 \tag{6}
-$$
+```
 
-The relative wetness of the top $0.30$ m,
-$w_{\mathrm{top}} = \operatorname{clip}\!\big(\sum_l \lambda_l (\theta_l - \theta_{\mathrm{PWP}})/(\theta_{\mathrm{FC}} - \theta_{\mathrm{PWP}}) \,/\, \sum_l \lambda_l,\,0,1\big)$,
+The relative wetness of the top $`0.30`$ m,
+$`w_{\mathrm{top}} = \mathrm{clip}\!\big(\sum_l \lambda_l (\theta_l - \theta_{\mathrm{PWP}})/(\theta_{\mathrm{FC}} - \theta_{\mathrm{PWP}}) \,/\, \sum_l \lambda_l,\,0,1\big)`$,
 interpolates the curve number piecewise linearly:
 
-$$
+```math
 CN_t =
 \begin{cases}
 CN_I + (CN_{II} - CN_I)\,\dfrac{w_{\mathrm{top}}}{0.5}, & w_{\mathrm{top}} \le 0.5,\\[8pt]
 CN_{II} + (CN_{III} - CN_{II})\,\dfrac{w_{\mathrm{top}} - 0.5}{0.5}, & w_{\mathrm{top}} > 0.5 .
 \end{cases}
 \tag{7}
-$$
+```
 
-Runoff from rainfall $P_t$ is
+Runoff from rainfall $`P_t`$ is
 
-$$
+```math
 S_{\mathrm{CN}} = \frac{25400}{CN_t} - 254, \qquad I_a = 0.2\,S_{\mathrm{CN}}, \qquad
 RO^{\mathrm{CN}}_t =
 \begin{cases}
@@ -145,100 +151,100 @@ RO^{\mathrm{CN}}_t =
 0, & \text{otherwise.}
 \end{cases}
 \tag{8}
-$$
+```
 
 Infiltration is limited by the saturated conductivity of the surface,
-$Inf_t = \min(P_t - RO^{\mathrm{CN}}_t + I_t,\; K_{\mathrm{sat}})$, and the excess is
-added to runoff: $RO_t = RO^{\mathrm{CN}}_t + \max(0, P_t - RO^{\mathrm{CN}}_t + I_t - K_{\mathrm{sat}})$.
+$`Inf_t = \min(P_t - RO^{\mathrm{CN}}_t + I_t,\; K_{\mathrm{sat}})`$, and the excess is
+added to runoff: $`RO_t = RO^{\mathrm{CN}}_t + \max(0, P_t - RO^{\mathrm{CN}}_t + I_t - K_{\mathrm{sat}})`$.
 
 ### 5.2 Exponential gravity drainage and deep percolation
 
 Infiltrated water is added to compartment 1 and routed downward in a single
 top-to-bottom cascade. The drainage characteristic of the soil is
 
-$$
-\tau = \operatorname{clip}\!\left(0.0866\,K_{\mathrm{sat}}^{0.35},\,0,\,1\right)
+```math
+\tau = \mathrm{clip}\!\left(0.0866\,K_{\mathrm{sat}}^{0.35},\,0,\,1\right)
 \qquad \text{(Raes et al., 2009, Eq. 3.15)}.
 \tag{9a}
-$$
+```
 
-After receiving the downward flux $q_{l-1}$ from the compartment above
-($q_0 = 0$; $\theta_{1}$ also receives $Inf_t$), the drainage ability of compartment
-$l$ with content $\theta_l > \theta_{\mathrm{FC}}$ is
+After receiving the downward flux $`q_{l-1}`$ from the compartment above
+($`q_0 = 0`$; $`\theta_{1}`$ also receives $`Inf_t`$), the drainage ability of compartment
+$`l`$ with content $`\theta_l > \theta_{\mathrm{FC}}`$ is
 
-$$
+```math
 \Delta\theta_l = \tau\,(\theta_{\mathrm{SAT}} - \theta_{\mathrm{FC}})\,
 \frac{e^{\theta_l - \theta_{\mathrm{FC}}} - 1}{e^{\theta_{\mathrm{SAT}} - \theta_{\mathrm{FC}}} - 1}
 \quad(\theta_l < \theta_{\mathrm{SAT}}), \qquad
 \Delta\theta_l = \tau\,(\theta_{\mathrm{SAT}} - \theta_{\mathrm{FC}})\quad(\theta_l \ge \theta_{\mathrm{SAT}}),
 \tag{9b}
-$$
+```
 
 constrained so that the compartment neither stays above saturation nor drains below
 field capacity:
 
-$$
+```math
 \Delta\theta_l \leftarrow \min\!\big(\max(\Delta\theta_l,\; \theta_l - \theta_{\mathrm{SAT}}),\; \theta_l - \theta_{\mathrm{FC}}\big),
 \qquad
 q_l = 1000\,\Delta z\,\Delta\theta_l = \Delta W_{l,t},
 \qquad DP_t = q_L .
 \tag{9c}
-$$
+```
 
-The flux leaving the bottom compartment is deep percolation $DP_t$.
+The flux leaving the bottom compartment is deep percolation $`DP_t`$.
 
 ## 6. Root-zone depletion and stress coefficients
 
 Total available water and depletion of the root zone are
 
-$$
+```math
 TAW_t = 1000 \sum_{l} \lambda_l(Z_{r,t})\,(\theta_{\mathrm{FC}} - \theta_{\mathrm{PWP}}),
 \tag{10}
-$$
+```
 
-$$
+```math
 D_{r,t} = \max\!\Big(0,\; 1000 \sum_{l} \lambda_l(Z_{r,t})\,(\theta_{\mathrm{FC}} - \theta_{l,t})\Big),
 \qquad D_{\mathrm{rel},t} = D_{r,t}/TAW_t .
 \tag{11}
-$$
+```
 
 ### 6.1 Water stress
 
-For process $j \in \{\mathrm{exp}, \mathrm{sto}, \mathrm{sen}\}$ with upper and lower
-depletion thresholds $p_{\mathrm{upper},j} < p_{\mathrm{lower},j}$ and shape factor
-$f_{\mathrm{shape},j}$ (Hsiao et al., 2009, Eq. 6; Raes et al., 2009):
+For process $`j \in \{\mathrm{exp}, \mathrm{sto}, \mathrm{sen}\}`$ with upper and lower
+depletion thresholds $`p_{\mathrm{upper},j} < p_{\mathrm{lower},j}`$ and shape factor
+$`f_{\mathrm{shape},j}`$ (Hsiao et al., 2009, Eq. 6; Raes et al., 2009):
 
-$$
-S_{\mathrm{rel},j} = \operatorname{clip}\!\left(\frac{D_{\mathrm{rel},t} - p_{\mathrm{upper},j}}{p_{\mathrm{lower},j} - p_{\mathrm{upper},j}},\,0,\,1\right),
+```math
+S_{\mathrm{rel},j} = \mathrm{clip}\!\left(\frac{D_{\mathrm{rel},t} - p_{\mathrm{upper},j}}{p_{\mathrm{lower},j} - p_{\mathrm{upper},j}},\,0,\,1\right),
 \qquad
 K_{s,j,t} = 1 - \frac{e^{S_{\mathrm{rel},j}\,f_{\mathrm{shape},j}} - 1}{e^{f_{\mathrm{shape},j}} - 1}
 \in [0, 1],
 \tag{12}
-$$
+```
 
-with $K_{s,j} = 1 - S_{\mathrm{rel},j}$ when $f_{\mathrm{shape},j} = 0$. Canopy expansion
-uses $(p_{\mathrm{upper,exp}}, p_{\mathrm{lower,exp}})$; stomatal closure and early
-senescence use $p_{\mathrm{lower}} = 1$.
+with $`K_{s,j} = 1 - S_{\mathrm{rel},j}`$ when $`f_{\mathrm{shape},j} = 0`$. Canopy expansion
+uses $`(p_{\mathrm{upper,exp}}, p_{\mathrm{lower,exp}})`$; stomatal closure and early
+senescence use $`p_{\mathrm{lower}} = 1`$.
 
 ### 6.2 Cold transpiration stress
 
-With $GD_{\mathrm{up}}$ the daily thermal time above which no cold stress occurs,
+With $`GD_{\mathrm{up}}`$ the daily thermal time above which no cold stress occurs,
 
-$$
+```math
 K_{s,\mathrm{cold},t} = 1 - \frac{e^{3\,S_c} - 1}{e^{3} - 1},
-\qquad S_c = \operatorname{clip}\!\left(1 - \Delta GDD_t / GD_{\mathrm{up}},\, 0,\, 1\right).
+\qquad S_c = \mathrm{clip}\!\left(1 - \Delta GDD_t / GD_{\mathrm{up}},\, 0,\, 1\right).
 \tag{13}
-$$
+```
 
 ### 6.3 Salinity (osmotic) stress
 
-For root-zone salinity $EC_e$ (dS m$^{-1}$) and crop thresholds
-$EC_{e,\mathrm{lower}} < EC_{e,\mathrm{upper}}$,
+For root-zone salinity $`EC_e`$ (dS m$`^{-1}`$) and crop thresholds
+$`EC_{e,\mathrm{lower}} < EC_{e,\mathrm{upper}}`$,
 
-$$
-K_{s,\mathrm{salt}} = 1 - \operatorname{clip}\!\left(\frac{EC_e - EC_{e,\mathrm{lower}}}{EC_{e,\mathrm{upper}} - EC_{e,\mathrm{lower}}},\,0,\,1\right),
+```math
+K_{s,\mathrm{salt}} = 1 - \mathrm{clip}\!\left(\frac{EC_e - EC_{e,\mathrm{lower}}}{EC_{e,\mathrm{upper}} - EC_{e,\mathrm{lower}}},\,0,\,1\right),
 \tag{14}
-$$
+```
 
 which multiplies both the canopy growth coefficient (Eq. 15–16) and potential
 transpiration (Eq. 19).
@@ -246,219 +252,219 @@ transpiration (Eq. 19).
 ## 7. Green canopy cover
 
 Canopy development is driven by thermal time (Steduto et al., 2009, Eqs. 3–5). With
-the stress-adjusted growth coefficient $CGC_{\mathrm{eff}} = CGC\,K_{s,\mathrm{exp}}\,K_{s,\mathrm{salt}}$,
-the closed-form curves are advanced incrementally by $\Delta GDD_t$. In the exponential
-phase ($CC \le 0.5\,CC_x$):
+the stress-adjusted growth coefficient $`CGC_{\mathrm{eff}} = CGC\,K_{s,\mathrm{exp}}\,K_{s,\mathrm{salt}}`$,
+the closed-form curves are advanced incrementally by $`\Delta GDD_t`$. In the exponential
+phase ($`CC \le 0.5\,CC_x`$):
 
-$$
+```math
 CC_t = CC_{t-1}\,\exp\!\left(CGC_{\mathrm{eff}}\,\Delta GDD_t\right),
 \tag{15}
-$$
+```
 
-and in the logistic (saturating) phase ($CC > 0.5\,CC_x$):
+and in the logistic (saturating) phase ($`CC > 0.5\,CC_x`$):
 
-$$
+```math
 CC_t = CC_x - \left(CC_x - CC_{t-1}\right)\exp\!\left(-CGC_{\mathrm{eff}}\,\Delta GDD_t\right).
 \tag{16}
-$$
+```
 
-When a step crosses $0.5\,CC_x$ the remaining thermal time after the crossing point
-$t_\times = \ln(0.5\,CC_x/CC_{t-1})/CGC_{\mathrm{eff}}$ is applied to Eq. (16). These
-updates are exact solutions of $CC = CC_0 e^{CGC\,t}$ and
-$CC = CC_x - 0.25\,CC_x^2 / CC_0\, e^{-CGC\,t}$, continuous in value and slope at
-$0.5\,CC_x$.
+When a step crosses $`0.5\,CC_x`$ the remaining thermal time after the crossing point
+$`t_\times = \ln(0.5\,CC_x/CC_{t-1})/CGC_{\mathrm{eff}}`$ is applied to Eq. (16). These
+updates are exact solutions of $`CC = CC_0 e^{CGC\,t}`$ and
+$`CC = CC_x - 0.25\,CC_x^2 / CC_0\, e^{-CGC\,t}`$, continuous in value and slope at
+$`0.5\,CC_x`$.
 
-Canopy decline occurs during natural senescence ($GDD_t \ge GDD_{\mathrm{sen}}$) or,
-before it, whenever $K_{s,\mathrm{sen}} < 1$ (early, drought-induced senescence). The
+Canopy decline occurs during natural senescence ($`GDD_t \ge GDD_{\mathrm{sen}}`$) or,
+before it, whenever $`K_{s,\mathrm{sen}} < 1`$ (early, drought-induced senescence). The
 effective decline coefficient is
 
-$$
+```math
 CDC_{\mathrm{eff}} =
 \begin{cases}
 CDC\,(2 - K_{s,\mathrm{sen}}), & GDD_t \ge GDD_{\mathrm{sen}}\quad\text{(stress-accelerated)},\\
 CDC\,(1 - K_{s,\mathrm{sen}}^{8}), & GDD_t < GDD_{\mathrm{sen}}\quad\text{(early senescence)},
 \end{cases}
-$$
+```
 
-and Steduto et al. (2009, Eq. 5), $CC = CC_{x,\mathrm{act}}\left[1 - 0.05\left(e^{CDC\,t/CC_{x,\mathrm{act}}} - 1\right)\right]$,
+and Steduto et al. (2009, Eq. 5), $`CC = CC_{x,\mathrm{act}}\left[1 - 0.05\left(e^{CDC\,t/CC_{x,\mathrm{act}}} - 1\right)\right]`$,
 is advanced incrementally:
 
-$$
+```math
 CC_t = CC_{x,\mathrm{act}}\left[1 - 0.05\left(\left(1 + 20\,u_{t-1}\right)
 e^{CDC_{\mathrm{eff}}\,\Delta GDD_t / CC_{x,\mathrm{act}}} - 1\right)\right],
 \qquad u_{t-1} = 1 - \frac{CC_{t-1}}{CC_{x,\mathrm{act}}},
 \tag{17}
-$$
+```
 
-where $CC_{x,\mathrm{act}}$ is the largest canopy cover reached so far. The canopy is
-considered dead once $CC_t < 0.001$.
+where $`CC_{x,\mathrm{act}}`$ is the largest canopy cover reached so far. The canopy is
+considered dead once $`CC_t < 0.001`$.
 
 ## 8. Evapotranspiration partitioning
 
 ### 8.1 Micro-advection
 
-$$
-CC_t^{*} = \operatorname{clip}\!\left(1.72\,CC_t - CC_t^2 + 0.30\,CC_t^3,\,0,\,1\right)
+```math
+CC_t^{*} = \mathrm{clip}\!\left(1.72\,CC_t - CC_t^2 + 0.30\,CC_t^3,\,0,\,1\right)
 \qquad\text{(Raes et al., 2009, Eq. 3.31)}.
 \tag{18}
-$$
+```
 
 ### 8.2 Crop transpiration
 
-$$
+```math
 T_{r,\mathrm{pot},t} = ET_{o,t}\,K_{c,\mathrm{Tr},x}\,CC_t^{*}\,K_{s,\mathrm{cold},t}\,K_{s,\mathrm{salt}},
 \qquad
 T_{r,t}^{\mathrm{req}} = T_{r,\mathrm{pot},t}\,K_{s,\mathrm{sto},t},
 \tag{19}
-$$
+```
 
-so that $T_{r,t} = ET_{o,t} K_{c,\mathrm{Tr},x} CC_t^{*} K_{s,\mathrm{sto},t} K_{s,\mathrm{cold},t}$
-(times $K_{s,\mathrm{salt}}$) whenever the root zone can supply it.
+so that $`T_{r,t} = ET_{o,t} K_{c,\mathrm{Tr},x} CC_t^{*} K_{s,\mathrm{sto},t} K_{s,\mathrm{cold},t}`$
+(times $`K_{s,\mathrm{salt}}`$) whenever the root zone can supply it.
 
 ### 8.3 Root water uptake (40-30-20-10 sink)
 
-The root zone is divided into four quarters of thickness $Z_r/4$ that supply 40, 30,
-20 and 10 % of the demand. The weight of compartment $l$ is
+The root zone is divided into four quarters of thickness $`Z_r/4`$ that supply 40, 30,
+20 and 10 % of the demand. The weight of compartment $`l`$ is
 
-$$
+```math
 \omega_l = \sum_{k=1}^{4} \frac{\lambda_{l,k}}{Z_r/4}\, \beta_k,
 \qquad (\beta_1,\dots,\beta_4) = (0.4, 0.3, 0.2, 0.1),
 \qquad \sum_l \omega_l = 1,
 \tag{20}
-$$
+```
 
-where $\lambda_{l,k}$ is the overlap of compartment $l$ with quarter $k$. Each
-compartment first supplies $\min(\omega_l T_r^{\mathrm{req}},\, A_l)$ with
-$A_l = 1000\,\Delta z\,\max(0, \theta_l - \theta_{\mathrm{PWP}})$; any shortfall is then
+where $`\lambda_{l,k}`$ is the overlap of compartment $`l`$ with quarter $`k`$. Each
+compartment first supplies $`\min(\omega_l T_r^{\mathrm{req}},\, A_l)`$ with
+$`A_l = 1000\,\Delta z\,\max(0, \theta_l - \theta_{\mathrm{PWP}})`$; any shortfall is then
 taken top-down from the remaining available water of rooted compartments. Actual
-transpiration $T_{r,t}$ is the total extracted, so $T_{r,t} \le T^{\mathrm{req}}_{r,t}$ and
-no compartment is dried below $\theta_{\mathrm{PWP}}$ by roots.
+transpiration $`T_{r,t}`$ is the total extracted, so $`T_{r,t} \le T^{\mathrm{req}}_{r,t}`$ and
+no compartment is dried below $`\theta_{\mathrm{PWP}}`$ by roots.
 
 ### 8.4 Soil evaporation
 
 Potential soil evaporation is reduced by canopy shading, organic mulch (cover
-fraction $f_m$, $\alpha_m = 0.50$) and, when the surface was last wetted by
-irrigation rather than rain, by the wetted fraction $f_w$:
+fraction $`f_m`$, $`\alpha_m = 0.50`$) and, when the surface was last wetted by
+irrigation rather than rain, by the wetted fraction $`f_w`$:
 
-$$
+```math
 E_{\mathrm{pot},t} = K_{e,x}\,(1 - CC_t^{*})\,ET_{o,t}\,(1 - \alpha_m f_m)\;\cdot\;
 \begin{cases} f_w & \text{if last wetting was irrigation only},\\ 1 & \text{otherwise},\end{cases}
 \qquad K_{e,x} = 1.10 .
 \tag{21}
-$$
+```
 
 Stage 1 (energy-limited) evaporation draws on the readily evaporable water store
-$W_{\mathrm{surf}}$, which is refilled by infiltration up to $REW$:
-$W_{\mathrm{surf}} \leftarrow \min(REW,\, W_{\mathrm{surf}} + Inf_t)$,
-$E_{1,t} = \min(E_{\mathrm{pot},t}, W_{\mathrm{surf}})$. The remaining demand is met at the
+$`W_{\mathrm{surf}}`$, which is refilled by infiltration up to $`REW`$:
+$`W_{\mathrm{surf}} \leftarrow \min(REW,\, W_{\mathrm{surf}} + Inf_t)`$,
+$`E_{1,t} = \min(E_{\mathrm{pot},t}, W_{\mathrm{surf}})`$. The remaining demand is met at the
 Stage 2 falling rate:
 
-$$
+```math
 E_t^{\mathrm{req}} = E_{1,t} + K_r\,(E_{\mathrm{pot},t} - E_{1,t}),
 \qquad
 K_r = \frac{e^{f_K W_{\mathrm{rel}}} - 1}{e^{f_K} - 1},
 \qquad
-W_{\mathrm{rel}} = \operatorname{clip}\!\left(\frac{\bar\theta_{e} - 0.5\,\theta_{\mathrm{PWP}}}{\theta_{\mathrm{FC}} - 0.5\,\theta_{\mathrm{PWP}}},\,0,\,1\right),
+W_{\mathrm{rel}} = \mathrm{clip}\!\left(\frac{\bar\theta_{e} - 0.5\,\theta_{\mathrm{PWP}}}{\theta_{\mathrm{FC}} - 0.5\,\theta_{\mathrm{PWP}}},\,0,\,1\right),
 \tag{22}
-$$
+```
 
-with $f_K = 4$ and $\bar\theta_e$ the mean water content of the compartments that
-intersect the top $0.15$ m. Evaporation is extracted top-down from those
-compartments, never below air-dry $0.5\,\theta_{\mathrm{PWP}}$; $E_t$ is the amount
+with $`f_K = 4`$ and $`\bar\theta_e`$ the mean water content of the compartments that
+intersect the top $`0.15`$ m. Evaporation is extracted top-down from those
+compartments, never below air-dry $`0.5\,\theta_{\mathrm{PWP}}`$; $`E_t`$ is the amount
 actually extracted.
 
 ## 9. Biomass, yield formation and harvest index
 
 ### 9.1 Normalised water productivity
 
-$$
+```math
 \Delta B_t = WP^{*}_{\mathrm{adj}}\,\frac{T_{r,t}}{ET_{o,t}}\,f_{\mathrm{fert}}\,f_{\mathrm{yield},t},
 \qquad WP^{*}_{\mathrm{adj}} = WP^{*} f_{\mathrm{CO_2}},
 \qquad B_t = \sum_{\tau \le t} \Delta B_\tau,
 \tag{23}
-$$
+```
 
-with $WP^*$ in g m$^{-2}$, $f_{\mathrm{fert}} = 1 - s_{\mathrm{fert}}$ for a fertility
-stress $s_{\mathrm{fert}} \in [0,1]$, and $f_{\mathrm{yield},t}$ equal to the crop's
+with $`WP^*`$ in g m$`^{-2}`$, $`f_{\mathrm{fert}} = 1 - s_{\mathrm{fert}}`$ for a fertility
+stress $`s_{\mathrm{fert}} \in [0,1]`$, and $`f_{\mathrm{yield},t}`$ equal to the crop's
 yield-formation WP factor after the onset of flowering and 1 before.
 
 ### 9.2 Atmospheric CO₂
 
 Following Vanuytrecht et al. (2011, 2012) and the AquaCrop reference manual,
-relative to $C_{a,0} = 369.41$ ppm:
+relative to $`C_{a,0} = 369.41`$ ppm:
 
-$$
+```math
 f_{\mathrm{CO_2}} = \frac{C_a / C_{a,0}}
 {1 + (C_a - C_{a,0})\left[(1 - w)\,b_{\mathrm{Sted}} + w\left(f_{\mathrm{sink}}\,b_{\mathrm{Sted}} + (1 - f_{\mathrm{sink}})\,b_{\mathrm{FACE}}\right)\right]},
 \tag{24}
-$$
+```
 
-$$
-w = \operatorname{clip}\!\left(1 - \frac{550 - C_a}{550 - C_{a,0}},\,0,\,1\right),
+```math
+w = \mathrm{clip}\!\left(1 - \frac{550 - C_a}{550 - C_{a,0}},\,0,\,1\right),
 \qquad b_{\mathrm{Sted}} = 0.000138, \qquad b_{\mathrm{FACE}} = 0.001165,
-$$
+```
 
-where $f_{\mathrm{sink}} \in [0, 1]$ is the crop's sink strength.
+where $`f_{\mathrm{sink}} \in [0, 1]`$ is the crop's sink strength.
 
 ### 9.3 Heat-induced pollination failure
 
-Flowering spans $[GDD_{\mathrm{fl}}, GDD_{\mathrm{fl}} + \Delta GDD_{\mathrm{fl}}]$. The
-fraction of flowering that occurs on day $t$ is
+Flowering spans $`[GDD_{\mathrm{fl}}, GDD_{\mathrm{fl}} + \Delta GDD_{\mathrm{fl}}]`$. The
+fraction of flowering that occurs on day $`t`$ is
 
-$$
+```math
 \varphi_t = \frac{\max\!\left(0,\; \min(GDD_t,\, GDD_{\mathrm{fl}} + \Delta GDD_{\mathrm{fl}}) - \max(GDD_{t-1},\, GDD_{\mathrm{fl}})\right)}{\Delta GDD_{\mathrm{fl}}} .
 \tag{25}
-$$
+```
 
-When $T_{\max,t} > T_{\mathrm{heat,crit}}$ pollination of that day's flowers fails
-progressively, completely at $T_{\mathrm{heat,lethal}}$:
+When $`T_{\max,t} > T_{\mathrm{heat,crit}}`$ pollination of that day's flowers fails
+progressively, completely at $`T_{\mathrm{heat,lethal}}`$:
 
-$$
-K_{s,\mathrm{pol},t} = 1 - \operatorname{clip}\!\left(\frac{T_{\max,t} - T_{\mathrm{heat,crit}}}{T_{\mathrm{heat,lethal}} - T_{\mathrm{heat,crit}}},\,0,\,1\right),
+```math
+K_{s,\mathrm{pol},t} = 1 - \mathrm{clip}\!\left(\frac{T_{\max,t} - T_{\mathrm{heat,crit}}}{T_{\mathrm{heat,lethal}} - T_{\mathrm{heat,crit}}},\,0,\,1\right),
 \qquad
 K_{\mathrm{pol},t} = \max\!\left(0,\; K_{\mathrm{pol},t-1} - \varphi_t\,(1 - K_{s,\mathrm{pol},t})\right),
 \quad K_{\mathrm{pol},0} = 1 .
 \tag{26}
-$$
+```
 
 ### 9.4 Harvest index and yield
 
 The harvest index builds up linearly in thermal time from the start of flowering to
 maturity:
 
-$$
-HI_t = HI_0\,K_{\mathrm{pol},t}\,\operatorname{clip}\!\left(\frac{GDD_t - GDD_{\mathrm{fl}}}{GDD_{\mathrm{mat}} - GDD_{\mathrm{fl}}},\,0,\,1\right),
+```math
+HI_t = HI_0\,K_{\mathrm{pol},t}\,\mathrm{clip}\!\left(\frac{GDD_t - GDD_{\mathrm{fl}}}{GDD_{\mathrm{mat}} - GDD_{\mathrm{fl}}},\,0,\,1\right),
 \tag{27}
-$$
+```
 
-and dry yield at the end of the season ($N$ = maturity or last simulated day) is
+and dry yield at the end of the season ($`N`$ = maturity or last simulated day) is
 
-$$
+```math
 Y = B_N \cdot HI_N .
 \tag{28}
-$$
+```
 
 ## 10. Mass-balance conservation identity
 
 Every daily step satisfies, to floating-point precision,
 
-$$
+```math
 \Delta S_t = S_t - S_{t-1} = P_t + I_t - RO_t - DP_t - E_t - T_{r,t},
 \qquad
 \left|\Delta S_t - (P_t + I_t - RO_t - DP_t - E_t - T_{r,t})\right| < 10^{-6}\ \mathrm{mm},
 \tag{29}
-$$
+```
 
 together with the bound
 
-$$
+```math
 0.5\,\theta_{\mathrm{PWP}} \le \theta_{l,t} \le \theta_{\mathrm{SAT}} \quad \forall\, l, t .
 \tag{30}
-$$
+```
 
 Both are enforced by construction (Sections 5–8) and asserted on every day of
 every preset crop × soil × management combination by
-`tests/test_water_balance.py`; observed closure errors are of order $10^{-13}$ mm.
+`tests/test_water_balance.py`; observed closure errors are of order $`10^{-13}`$ mm.
 
 ## 11. Simplifications relative to FAO AquaCrop and validation status
 
@@ -467,15 +473,15 @@ and are the first candidates for revision during benchmarking:
 
 - No capillary rise from a shallow groundwater table, no surface ponding or bunds
   (the rice preset is therefore an aerobic, non-ponded approximation), and no
-  soil-salt transport; salinity is a constant root-zone $EC_e$.
-- Runoff uses the standard USDA-SCS initial abstraction $I_a = 0.2\,S$; the
+  soil-salt transport; salinity is a constant root-zone $`EC_e`$.
+- Runoff uses the standard USDA-SCS initial abstraction $`I_a = 0.2\,S`$; the
   infiltration of a day is routed in a single drainage cascade.
-- Depletion thresholds $p$ are not adjusted for evaporative demand; no aeration
-  stress, no temperature stress on biomass ($K_{s,b}$), and no water-stress
+- Depletion thresholds $`p`$ are not adjusted for evaporative demand; no aeration
+  stress, no temperature stress on biomass ($`K_{s,b}`$), and no water-stress
   effects on the harvest index beyond those acting through biomass.
 - The harvest index builds up linearly (no logistic lag phase); pollination
   failure is driven by heat only.
-- Soil fertility stress scales $WP^{*}$ only (no effect on $CC_x$ or $CGC$).
+- Soil fertility stress scales $`WP^{*}`$ only (no effect on $`CC_x`$ or $`CGC`$).
 - Crop and soil presets are illustrative values within published AquaCrop ranges,
   not calibrated cultivar or soil files.
 

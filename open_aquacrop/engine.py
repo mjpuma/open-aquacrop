@@ -427,10 +427,14 @@ def _clamp(x: float, lo: float, hi: float) -> float:
 
 
 def growing_degree_days(tmin: float, tmax: float, t_base: float, t_upper: float) -> float:
-    """Daily thermal time, FAO-66 Method 3 (McMaster & Wilhelm, 1997). Eq. (2)."""
+    """Daily thermal time, AquaCrop Method 3. Eq. (2).
+
+    Tmax is clamped to [t_base, t_upper]; Tmin is capped at t_upper only; the
+    mean is floored at t_base.
+    """
     tx = _clamp(tmax, t_base, t_upper)
-    tn = _clamp(tmin, t_base, t_upper)
-    return max(0.0, 0.5 * (tx + tn) - t_base)
+    tn = min(tmin, t_upper)
+    return max(0.5 * (tx + tn), t_base) - t_base
 
 
 def water_stress_coefficient(d_rel: float, p_upper: float, p_lower: float, f_shape: float) -> float:
