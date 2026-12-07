@@ -145,6 +145,7 @@ var OAC = (function () {
   "use strict";
   var VERSION = "0.1.0";
   var CO2_REF_PPM = 369.41, MULCH_ALPHA = 0.50, KEX = 1.10, EVAP_DECLINE_FK = 4.0;
+  var SEN_BETA = 0.12;
   var Z_EVAP_MAX_M = 0.30, EVAP_STAGE2_STEPS = 20, EVAP_EXPAND_FRACTION = 0.40;
   var Z_EVAP_M = 0.15, Z_CN_M = 0.30, Z_TOP_SWC_M = 0.10, ROOT_SINK_WEIGHTS = [0.40, 0.30, 0.20, 0.10];
   var CN_LAMBDA = 0.05, RUNOFF_MIN_RAIN_MM = 0.1, COLD_SHAPE = 3.0, CO2_B_STED = 0.000138, CO2_B_FACE = 0.001165, CC_DEAD = 0.001;
@@ -264,6 +265,21 @@ var OAC = (function () {
     return clamp(1.0 - (Math.exp(s * f) - 1.0) / (Math.exp(f) - 1.0), 0.0, 1.0);
   }
   // Eq. (17a): late-season canopy decline (AquaCrop v7)
+  // Eq. (15): canopy cover t GDD along the growth curve that leaves CCo
+  function ccAtGdd(t, cco, cgc, ccx) {
+    var cc = cco * Math.exp(cgc * t);
+    if (cc > ccx / 2.0) cc = ccx - 0.25 * (ccx / cco) * ccx * Math.exp(-cgc * t);
+    return cc;
+  }
+  function gddOnCurve(cc, cco, ccx, cgc) {
+    if (cc <= ccx / 2.0) return Math.log(cc / cco) / cgc;
+    return Math.log(0.25 * ccx * ccx / cco / (ccx - cc)) / cgc;
+  }
+  // Eq. (16a): end of canopy expansion (mid-flowering for determinate grain crops)
+  function gddFinalCanopy(c) {
+    if (c.determinate !== false) return Math.min(c.gdd_senescence, c.gdd_flowering + pyRound(c.gdd_flowering_duration / 2.0));
+    return c.gdd_senescence;
+  }
   function naturalSenescenceCC(ccStart, cdc, ccx, gddSinceSen) {
     var k = 3.33 * cdc / (ccx + 2.29);
     return Math.max(0.0, ccStart * (1.0 - 0.05 * (Math.exp(k * gddSinceSen) - 1.0)));
@@ -491,6 +507,7 @@ var OAC = (function () {
     var gdd = 0.0, cc = 0.0, ccxAct = 0.0, biomass = 0.0, kPol = 1.0, hi = 0.0;
     var emerged = false, matured = false, canopyDead = false, maturityDay = null;
     var senOn = false, ccTop = 0.0, sumEtoStress = 0.0, ccLate = null, isProtected = false;
+    var gddFinal = gddFinalCanopy(c), ccoAdj = c.cc0, ccxAdj = null;
     var etoDormancy = c.eto_dormancy_mm != null ? c.eto_dormancy_mm : 50.0;
     var wSurf = 0.0, prevEtPot = 0.0;
     var evapZ = Z_EVAP_M, stage2Start = this._stage2Start(theta), entireSurface = true, evapLimitOn = false, prevEvap = 0.0;
@@ -578,24 +595,44 @@ var OAC = (function () {
       // 6. canopy
       if (emerged && cropActive && !canopyDead) {
         if (isProtected && cc > 1.25 * c.cc0) isProtected = false;
-        var stressed = ksSen < 1.0 && !isProtected;
+        // Eq. (17d): during an episode senescence continues down to p_sen (1 - beta)
+        var pSenTrigger = (senOn && c.p_eto_adjust !== false) ? pSenUp * (1.0 - SEN_BETA) : pSenUp;
+        var stressed = dRelStress > pSenTrigger && !isProtected;
         if (!stressed) { senOn = false; sumEtoStress = 0.0; }
-        if (gdd < c.gdd_senescence && !stressed) {
-          var cgcEff = c.cgc * ksExp * ksSalt;
-          if (cgcEff > 0.0 && cc < c.ccx) {
-            var half = 0.5 * c.ccx;
-            if (cc <= half) {
-              var grown = cc * Math.exp(cgcEff * dgdd);
-              if (grown > half) {
-                var tCross = Math.log(half / cc) / cgcEff;
-                cc = c.ccx - half * Math.exp(-cgcEff * (dgdd - tCross));
-              } else cc = grown;
+        var ccPrev = cc;
+        if (gdd < gddFinal && !stressed) {
+          // canopy expansion along a curve stretched to gddFinal, Eqs. (15)-(16b)
+          var ccPot = Math.min(c.ccx, ccAtGdd(gdd - c.gdd_emergence, c.cc0, c.cgc, c.ccx));
+          if (ccPrev <= ccoAdj || (isProtected && ccPrev <= 1.25 * c.cc0)) {
+            cc = isProtected ? ccPot : ccoAdj * Math.exp(c.cgc * dgdd);
+          } else if (ccPrev < 0.97999 * c.ccx) {
+            var cgcAdj = c.cgc * ksExp * ksSalt;
+            if (cgcAdj > 0.0) {
+              var tNow = gddOnCurve(ccPrev, ccoAdj, c.ccx, cgcAdj);
+              if (tNow > 0.0) {
+                ccxAdj = ccAtGdd(tNow + (gddFinal - gdd) + dgdd, ccoAdj, cgcAdj, c.ccx);
+                if (Math.abs(ccPrev - 0.97999 * c.ccx) < 0.001) cc = ccPot;
+                else if (ccPrev >= ccxAdj) cc = ccPrev;
+                else {
+                  var tAdj = gddOnCurve(ccPrev, ccoAdj, ccxAdj, cgcAdj);
+                  cc = tAdj < 0.0 ? ccPrev : ccAtGdd(tAdj + dgdd, ccoAdj, cgcAdj, ccxAdj);
+                }
+              } else cc = ccPrev;
             } else {
-              cc = c.ccx - (c.ccx - cc) * Math.exp(-cgcEff * dgdd);
+              cc = ccPrev;
+              ccoAdj = cc > ccoAdj ? c.cc0 : cc;
             }
-            cc = Math.min(cc, c.ccx);
+          } else {
+            cc = ccPot;
+            ccoAdj = c.cc0;
           }
+          cc = Math.min(cc, c.ccx);
+          ccxAdj = cc;
           ccxAct = Math.max(ccxAct, cc);
+        } else if (gdd < c.gdd_senescence && !stressed) {
+          // mid-season: the canopy holds the cover it reached, Eq. (16c)
+          if (ccxAdj === null) ccxAdj = ccPrev;
+          cc = Math.min(ccxAdj, c.ccx);
         } else if (gdd < c.gdd_senescence) {
           // early (water-stress) senescence, Eqs. (17b)-(17c)
           evapLimitOn = true;
@@ -603,9 +640,11 @@ var OAC = (function () {
           var ccSen = earlySenescenceCC(cc, ccTop, c.cdc * (1.0 - Math.pow(ksSen, 8)), dgdd);
           if (ccSen <= c.cc0) {
             sumEtoStress += w.eto;
-            ccSen = sumEtoStress <= etoDormancy ? c.cc0 : 0.0;
+            ccSen = (sumEtoStress <= etoDormancy && gdd < gddFinal) ? c.cc0 : 0.0;
           }
           cc = Math.min(cc, ccSen);
+          ccxAdj = cc;
+          ccoAdj = Math.min(cc, c.cc0);
         } else {
           // late-season senescence, Eq. (17a), plus water-stress decline
           if (ccLate === null) ccLate = cc;

@@ -57,6 +57,8 @@ MULCH_ALPHA: float = 0.50
 KEX: float = 1.10
 #: Decline factor f_K of the Stage-2 falling-rate evaporation curve.
 EVAP_DECLINE_FK: float = 4.0
+#: Reduction of the senescence threshold p_sen during an ongoing senescence episode (AquaCrop Beta).
+SEN_BETA: float = 0.12
 #: Thickness of the soil layer that supplies Stage-1 evaporation (AquaCrop EvapZmin), m.
 Z_EVAP_M: float = 0.15
 #: Maximum depth of the Stage-2 evaporating layer (AquaCrop EvapZmax), m.
@@ -134,6 +136,7 @@ class CropParams:
     p_eto_adjust: bool = True  # adjust p thresholds to daily ETo (AquaCrop default), Eq. (12b)
     kc_decline_pct: float = 11.0  # cumulative ageing decline of KcTr,x at maturity, % (AquaCrop v7), Eq. (19a)
     eto_dormancy_mm: float = 50.0  # sum of ETo a dormant (CC0) canopy survives before wilting, Eq. (17c)
+    determinate: bool = True  # canopy stops expanding at mid-flowering (determinate grain crop), Eq. (16a)
     cc_evap_late_pct: float = 50.0  # effect of a withered canopy on soil evaporation, % (CCEffectEvapLate), Eq. (21a)
 
 
@@ -462,6 +465,31 @@ def water_stress_coefficient(d_rel: float, p_upper: float, p_lower: float, f_sha
     if abs(f_shape) < 1e-9:
         return 1.0 - s_rel
     return _clamp(1.0 - (math.exp(s_rel * f_shape) - 1.0) / (math.exp(f_shape) - 1.0), 0.0, 1.0)
+
+
+def cc_at_gdd(t: float, cco: float, cgc: float, ccx: float) -> float:
+    """Canopy cover on the logistic growth curve t GDD after it left CCo. Eq. (15)."""
+    cc = cco * math.exp(cgc * t)
+    if cc > ccx / 2.0:
+        cc = ccx - 0.25 * (ccx / cco) * ccx * math.exp(-cgc * t)
+    return cc
+
+
+def gdd_on_curve(cc: float, cco: float, ccx: float, cgc: float) -> float:
+    """Thermal time on the growth curve (CCo, CGC, CCx) at which it reaches ``cc``;
+    the inverse of :func:`cc_at_gdd`. Negative when ``cc`` is below CCo."""
+    if cc <= ccx / 2.0:
+        return math.log(cc / cco) / cgc
+    return math.log(0.25 * ccx * ccx / cco / (ccx - cc)) / cgc
+
+
+def gdd_final_canopy(c: "CropParams") -> float:
+    """Thermal time after which the canopy can no longer expand (AquaCrop tFinalCCx). Eq. (16a).
+
+    Determinate grain crops stop at mid-flowering; other crops at the start of senescence."""
+    if c.determinate:
+        return min(c.gdd_senescence, c.gdd_flowering + round(c.gdd_flowering_duration / 2.0))
+    return c.gdd_senescence
 
 
 def natural_senescence_cc(cc_start: float, cdc: float, ccx: float, gdd_since_sen: float) -> float:
@@ -845,6 +873,9 @@ class OpenAquaCropEngine:
         cc_top = 0.0  # canopy cover at the onset of that episode
         sum_eto_stress = 0.0  # ETo summed while the canopy is held dormant at CC0
         cc_late: Optional[float] = None  # canopy cover when late-season senescence starts
+        gdd_final = gdd_final_canopy(c)  # end of canopy expansion
+        cco_adj = c.cc0  # starting point of the (stretched) growth curve
+        ccx_adj: Optional[float] = None  # canopy cover the stretched curve reaches at gdd_final
         maturity_day: Optional[int] = None
         w_surf = 0.0  # Stage-1 readily evaporable water store, mm
         evap_z = Z_EVAP_M  # current depth of the Stage-2 evaporating layer, m
@@ -951,25 +982,52 @@ class OpenAquaCropEngine:
             if emerged and crop_active and not canopy_dead:
                 if protected and cc > 1.25 * c.cc0:
                     protected = False
-                stressed = ks_sen < 1.0 and not protected
+                # once an episode has started, senescence continues down to a threshold
+                # lowered by beta (AquaCrop Beta = 12 %), Eq. (17d)
+                p_sen_trigger = p_sen_up * (1.0 - SEN_BETA) if (sen_on and c.p_eto_adjust) else p_sen_up
+                stressed = d_rel_stress > p_sen_trigger and not protected
                 if not stressed:
                     sen_on = False
                     sum_eto_stress = 0.0
-                if gdd < c.gdd_senescence and not stressed:
-                    cgc_eff = c.cgc * ks_exp * ks_salt
-                    if cgc_eff > 0.0 and cc < c.ccx:
-                        half = 0.5 * c.ccx
-                        if cc <= half:
-                            grown = cc * math.exp(cgc_eff * dgdd)
-                            if grown > half:
-                                t_cross = math.log(half / cc) / cgc_eff
-                                cc = c.ccx - half * math.exp(-cgc_eff * (dgdd - t_cross))
-                            else:
-                                cc = grown
+                cc_prev = cc
+                if gdd < gdd_final and not stressed:
+                    # canopy expansion along a curve stretched to gdd_final, Eqs. (15)-(16b)
+                    cc_pot = min(c.ccx, cc_at_gdd(gdd - c.gdd_emergence, c.cc0, c.cgc, c.ccx))
+                    if cc_prev <= cco_adj or (protected and cc_prev <= 1.25 * c.cc0):
+                        if protected:
+                            cc = cc_pot
                         else:
-                            cc = c.ccx - (c.ccx - cc) * math.exp(-cgc_eff * dgdd)
-                        cc = min(cc, c.ccx)
+                            cc = cco_adj * math.exp(c.cgc * dgdd)
+                    elif cc_prev < 0.97999 * c.ccx:
+                        cgc_adj = c.cgc * ks_exp * ks_salt
+                        if cgc_adj > 0.0:
+                            t_now = gdd_on_curve(cc_prev, cco_adj, c.ccx, cgc_adj)
+                            if t_now > 0.0:
+                                ccx_adj = cc_at_gdd(t_now + (gdd_final - gdd) + dgdd, cco_adj, cgc_adj, c.ccx)
+                                if abs(cc_prev - 0.97999 * c.ccx) < 0.001:
+                                    cc = cc_pot
+                                elif cc_prev >= ccx_adj:
+                                    cc = cc_prev
+                                else:
+                                    t_adj = gdd_on_curve(cc_prev, cco_adj, ccx_adj, cgc_adj)
+                                    cc = cc_prev if t_adj < 0.0 else cc_at_gdd(t_adj + dgdd, cco_adj, cgc_adj,
+                                                                                ccx_adj)
+                            else:
+                                cc = cc_prev
+                        else:
+                            cc = cc_prev
+                            cco_adj = c.cc0 if cc > cco_adj else cc
+                    else:
+                        cc = cc_pot
+                        cco_adj = c.cc0
+                    cc = min(cc, c.ccx)
+                    ccx_adj = cc
                     ccx_act = max(ccx_act, cc)
+                elif gdd < c.gdd_senescence and not stressed:
+                    # mid-season: the canopy holds the cover it reached, Eq. (16c)
+                    if ccx_adj is None:
+                        ccx_adj = cc_prev
+                    cc = min(ccx_adj, c.ccx)
                 elif gdd < c.gdd_senescence:
                     # early (water-stress) senescence, Eqs. (17b)-(17c)
                     evap_limit_on = True
@@ -979,8 +1037,11 @@ class OpenAquaCropEngine:
                     cc_sen = early_senescence_cc(cc, cc_top, c.cdc * (1.0 - ks_sen ** 8), dgdd)
                     if cc_sen <= c.cc0:
                         sum_eto_stress += w.eto
-                        cc_sen = c.cc0 if sum_eto_stress <= c.eto_dormancy_mm else 0.0
+                        dormant = sum_eto_stress <= c.eto_dormancy_mm and gdd < gdd_final
+                        cc_sen = c.cc0 if dormant else 0.0
                     cc = min(cc, cc_sen)
+                    ccx_adj = cc
+                    cco_adj = min(cc, c.cc0)
                 else:
                     # late-season senescence, Eq. (17a), plus water-stress decline
                     if cc_late is None:

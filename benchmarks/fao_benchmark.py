@@ -120,6 +120,8 @@ def fao_crop_to_params(d: Mapping[str, Any], name: str, region: str,
         t_heat_lethal=float(d["Tmax_lo"]) if heat else 100.0,
         ece_lower=99.0, ece_upper=100.0,  # no salinity in any benchmark case
         cc_evap_late_pct=float(d.get("CCEffectEvapLate", 50.0)),
+        # AquaCrop links canopy expansion to flowering only for determinate grain crops
+        determinate=int(d.get("CropType", 0)) == 3 and int(d.get("Determinant", 0)) == 1,
     )
 
 

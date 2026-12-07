@@ -277,28 +277,56 @@ transpiration (Eq. 19).
 
 ## 7. Green canopy cover
 
-Canopy development is driven by thermal time (Steduto et al., 2009, Eqs. 3–5). With
-the stress-adjusted growth coefficient $`CGC_{\mathrm{eff}} = CGC\,K_{s,\mathrm{exp}}\,K_{s,\mathrm{salt}}`$,
-the closed-form curves are advanced incrementally by $`\Delta GDD_t`$. In the exponential
-phase ($`CC \le 0.5\,CC_x`$):
+Canopy development is driven by thermal time (Steduto et al., 2009, Eqs. 3–5) and
+follows AquaCrop v7. The growth curve that starts from $`CC_o`$ with growth coefficient
+$`g`$ and maximum $`C`$ gives, $`t`$ GDD later,
 
 ```math
-CC_t = CC_{t-1}\,\exp\!\left(CGC_{\mathrm{eff}}\,\Delta GDD_t\right),
+CC(t) = CC_o\,e^{g t}\ \ \text{if this is} \le C/2, \qquad\text{otherwise}\qquad CC(t) = C - \frac{C^2}{4\,CC_o}\,e^{-g t},
 \qquad\qquad (15)
 ```
 
-and in the logistic (saturating) phase ($`CC > 0.5\,CC_x`$):
+continuous in value and slope at $`C/2`$; $`\tau(CC; CC_o, C, g)`$ denotes its inverse.
+Without stress the canopy follows Eq. (15) with $`CC_o = CC_0`$, $`g = CGC`$ and
+$`C = CC_x`$, from emergence.
+
+*End of expansion.* The canopy can expand only until
 
 ```math
-CC_t = CC_x - \left(CC_x - CC_{t-1}\right)\exp\!\left(-CGC_{\mathrm{eff}}\,\Delta GDD_t\right).
-\qquad\qquad (16)
+GDD_{\mathrm{final}} = \min\!\big(GDD_{\mathrm{sen}},\ GDD_{\mathrm{flo}} + \mathrm{round}(L_{\mathrm{flo}}/2)\big)
+\qquad\qquad (16a)
 ```
 
-When a step crosses $`0.5\,CC_x`$ the remaining thermal time after the crossing point
-$`t_\times = \ln(0.5\,CC_x/CC_{t-1})/CGC_{\mathrm{eff}}`$ is applied to Eq. (16). These
-updates are exact solutions of $`CC = CC_0 e^{CGC\,t}`$ and
-$`CC = CC_x - 0.25\,CC_x^2 / CC_0\, e^{-CGC\,t}`$, continuous in value and slope at
-$`0.5\,CC_x`$.
+for determinate grain crops, and until $`GDD_{\mathrm{sen}}`$ for other crops.
+
+*Expansion under water stress.* With $`g_{\mathrm{adj}} = CGC\,K_{s,\mathrm{exp}}\,K_{s,\mathrm{salt}}`$,
+AquaCrop stretches the curve so that expansion ends at $`GDD_{\mathrm{final}}`$: it finds
+where $`CC_{t-1}`$ lies on the curve $`(CC_o^{\mathrm{adj}}, CC_x, g_{\mathrm{adj}})`$ and
+projects it to $`GDD_{\mathrm{final}}`$, which gives the canopy cover that can still be reached,
+then advances $`CC_{t-1}`$ by $`\Delta GDD_t`$ on a curve that ends there:
+
+```math
+CC_x^{\mathrm{adj}} = CC\big(\tau_1 + GDD_{\mathrm{final}} - GDD_t + \Delta GDD_t;\ CC_o^{\mathrm{adj}}, CC_x, g_{\mathrm{adj}}\big),
+\qquad
+CC_t = CC\big(\tau_2 + \Delta GDD_t;\ CC_o^{\mathrm{adj}}, CC_x^{\mathrm{adj}}, g_{\mathrm{adj}}\big),
+\qquad\qquad (16b)
+```
+
+with $`\tau_1 = \tau(CC_{t-1}; CC_o^{\mathrm{adj}}, CC_x, g_{\mathrm{adj}})`$ and
+$`\tau_2 = \tau(CC_{t-1}; CC_o^{\mathrm{adj}}, CC_x^{\mathrm{adj}}, g_{\mathrm{adj}})`$. The canopy
+keeps $`CC_{t-1}`$ when $`\tau_1 \le 0`$, when $`\tau_2 < 0`$ or when
+$`CC_{t-1} \ge CC_x^{\mathrm{adj}}`$. When $`g_{\mathrm{adj}} = 0`$ it keeps $`CC_{t-1}`$ and
+$`CC_o^{\mathrm{adj}}`$ becomes $`\min(CC_t, CC_0)`$ (reset to $`CC_0`$ if $`CC_t`$ is above it).
+While $`CC_{t-1} \le CC_o^{\mathrm{adj}}`$ the canopy grows as
+$`CC_o^{\mathrm{adj}}\,e^{CGC\,\Delta GDD_t}`$; a protected seedling follows the unstressed
+curve; and once $`CC_{t-1} \ge 0.97999\,CC_x`$ the canopy follows the unstressed curve and
+$`CC_o^{\mathrm{adj}} = CC_0`$. $`CC_t`$ never exceeds $`CC_x`$; $`CC_o^{\mathrm{adj}}`$ starts
+at $`CC_0`$.
+
+*Mid-season.* Between $`GDD_{\mathrm{final}}`$ and $`GDD_{\mathrm{sen}}`$ the canopy holds the
+cover it last reached, $`CC_x^{\mathrm{adj}}`$, the value of $`CC_t`$ at the end of expansion
+or after the last senescence step (16c). It does not regrow after a stress
+episode.
 
 Canopy decline follows AquaCrop v7 (Raes et al., 2009; Steduto et al., 2009, Eq. 5 with
 the AquaCrop normalisation $`3.33/(CC_x + 2.29)`$).
@@ -312,8 +340,11 @@ CC_t = \min\!\left(CC_{t-1},\; CC_{\mathrm{sen}}\left[1 - 0.05\left(e^{\,3.33\,C
 ```
 
 *Water-stress (early) senescence.* Senescence is triggered on any day with
-$`K_{s,\mathrm{sen}} < 1`$, except while the seedling is protected (from emergence until
-$`CC > 1.25\,CC_0`$). Each stress episode starts its own decline curve from the canopy
+$`D_{\mathrm{rel}}^{\mathrm{stress}} > p_{\mathrm{sen}}`$, except while the seedling is
+protected (from emergence until $`CC > 1.25\,CC_0`$). Once an episode has begun, it
+continues while $`D_{\mathrm{rel}}^{\mathrm{stress}} > (1 - \beta)\,p_{\mathrm{sen}}`$, with
+$`\beta = 0.12`$ when p is adjusted to ETo (17d).
+Each stress episode starts its own decline curve from the canopy
 cover $`CC_{\mathrm{top}}`$ at its onset, with the decline coefficient reduced by the degree of
 stress, $`CDC_{\mathrm{adj}} = CDC\,(1 - K_{s,\mathrm{sen}}^{8})`$ and
 $`k = 3.33\,CDC_{\mathrm{adj}}/(CC_{\mathrm{top}} + 2.29)`$. The step finds the time $`\tau`$ on that
@@ -326,13 +357,15 @@ CC_t = CC_{\mathrm{top}}\left[1 - 0.05\left(e^{\,k(\tau + \Delta GDD_t)} - 1\rig
 \qquad\qquad (17b)
 ```
 
-A day without senescence stress ends the episode, and the canopy may then grow again by
-Eqs. (15)-(16). In late season the canopy follows the lower of Eqs. (17a) and (17b).
+A day without senescence stress ends the episode. Before $`GDD_{\mathrm{final}}`$ the canopy
+may then grow again by Eqs. (15)-(16b). After it, the canopy holds by Eq. (16c). Each
+senescence step sets $`CC_x^{\mathrm{adj}} = CC_t`$ and $`CC_o^{\mathrm{adj}} = \min(CC_t, CC_0)`$.
+In late season the canopy follows the lower of Eqs. (17a) and (17b).
 
-*Dormancy.* Before late season, a canopy that would fall below $`CC_0`$ is held at
+*Dormancy.* Before $`GDD_{\mathrm{final}}`$, a canopy that would fall below $`CC_0`$ is held at
 $`CC_0`$ while the reference evapotranspiration summed over those days stays within
-$`\Sigma ET_{o,\mathrm{dorm}}`$ (crop parameter, default 50 mm); beyond it the crop wilts
-permanently:
+$`\Sigma ET_{o,\mathrm{dorm}}`$ (crop parameter, default 50 mm). Beyond it, or after
+$`GDD_{\mathrm{final}}`$, the crop wilts permanently:
 
 ```math
 CC_t = CC_0 \ \text{ while } \textstyle\sum ET_o \le \Sigma ET_{o,\mathrm{dorm}}, \qquad CC_t = 0 \ \text{ (wilted) otherwise.}

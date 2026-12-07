@@ -8,12 +8,12 @@ Metrics: bias = mean(sim - ref); PBIAS = 100 sum(sim - ref)/sum(ref); RMSE; NSE 
 
 | Case | Seasons | Yield ref / sim (t/ha) | Yield PBIAS | Yield RMSE | Yield NSE | Yield r | Biomass PBIAS | Tr PBIAS | E PBIAS | Drain PBIAS |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Ex. 7.1 Tunis wheat, local (layered) soil | 23 | 7.53 / 8.77 | 16 % | 1.42 | 0.20 | 0.96 | 18 % | 18 % | -8 % | -100 % |
-| Ex. 7.1 Tunis wheat, sandy loam | 23 | 8.65 / 9.31 | 8 % | 0.69 | -5.04 | 0.85 | 8 % | 7 % | -3 % | -7 % |
-| Ex. 7.2 Tunis wheat, long-cycle local variety, sandy loam | 23 | 8.66 / 9.85 | 14 % | 1.24 | -0.15 | 0.97 | 6 % | 4 % | -2 % | -3 % |
-| Ex. 7.3 Tunis wheat, sandy loam, initial soil water 30 % TAW | 23 | 5.79 / 6.99 | 21 % | 1.34 | 0.75 | 0.99 | 21 % | 22 % | -14 % | -15 % |
-| Ex. 7.6 Tunis wheat sown 1 Dec, net irrigation requirement, sandy loam | 22 | 8.39 / 8.85 | 5 % | 0.47 | -4.94 | 0.85 | 6 % | 4 % | -4 % | 30 % |
-| Ex. 9.1 Brussels potato, loam | 30 | 9.62 / 9.49 | -1 % | 0.72 | 0.91 | 0.96 | -3 % | -2 % | -4 % | -4 % |
+| Ex. 7.1 Tunis wheat, local (layered) soil | 23 | 7.53 / 8.48 | 13 % | 1.08 | 0.54 | 0.96 | 14 % | 13 % | 0 % | -100 % |
+| Ex. 7.1 Tunis wheat, sandy loam | 23 | 8.65 / 9.19 | 6 % | 0.58 | -3.31 | 0.84 | 6 % | 6 % | 1 % | -7 % |
+| Ex. 7.2 Tunis wheat, long-cycle local variety, sandy loam | 23 | 8.66 / 9.72 | 12 % | 1.12 | 0.07 | 0.97 | 4 % | 3 % | 2 % | -2 % |
+| Ex. 7.3 Tunis wheat, sandy loam, initial soil water 30 % TAW | 23 | 5.79 / 6.45 | 11 % | 0.76 | 0.92 | 0.99 | 12 % | 11 % | -4 % | -16 % |
+| Ex. 7.6 Tunis wheat sown 1 Dec, net irrigation requirement, sandy loam | 22 | 8.39 / 8.74 | 4 % | 0.36 | -2.51 | 0.84 | 4 % | 3 % | -2 % | 29 % |
+| Ex. 9.1 Brussels potato, loam | 30 | 9.62 / 9.43 | -2 % | 0.72 | 0.91 | 0.96 | -4 % | -2 % | -4 % | -3 % |
 
 ## Daily benchmarks (official AquaCrop v7 runs, `benchmarks/aquacrop_v7`)
 
@@ -21,11 +21,11 @@ Daily NSE (RMSE) pooled over all days of all seasons, and seasonal yield agreeme
 
 | Case | Seasons | CC | Biomass | Soil water, profile | Soil water, 0-0.3 m | E (daily) | Tr (daily) | Yield ref / sim (t/ha) | Yield PBIAS | Yield r |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Tunis winter wheat, sandy loam, wet top / dry subsoil start | 23 | 1.00 (1.9) | 0.99 (0.7) | 0.99 (3.9) | 0.81 (4.2) | 0.87 (0.2) | 0.94 (0.1) | 8.70 / 9.29 | 7 % | 0.85 |
-| Tunis winter wheat, sandy loam, start at 30 % of TAW | 23 | 0.85 (13.0) | 0.95 (1.2) | 0.98 (7.2) | 0.89 (4.4) | 0.77 (0.3) | 0.69 (0.3) | 5.93 / 6.99 | 18 % | 0.98 |
-| Tunis winter wheat, layered local soil, wet top / dry subsoil start | 23 | 0.65 (19.3) | 0.79 (2.5) | 0.88 (18.7) | -0.20 (21.3) | 0.62 (0.4) | 0.44 (0.4) | 6.35 / 8.28 | 30 % | 0.95 |
-| Champion (Nebraska) maize, loam, start at field capacity | 36 | 0.84 (14.6) | 0.98 (1.5) | 0.99 (13.1) | 0.19 (15.4) | 0.94 (0.3) | 0.95 (0.6) | 10.77 / 10.99 | 2 % | 0.91 |
-| Hyderabad kharif sorghum, loam, start at 50 % of TAW | 10 | 0.95 (8.2) | 1.00 (0.5) | 0.97 (9.5) | 0.95 (4.4) | 0.93 (0.3) | 0.97 (0.3) | 9.42 / 9.48 | 1 % | 0.97 |
+| Tunis winter wheat, sandy loam, wet top / dry subsoil start | 23 | 1.00 (1.0) | 0.99 (0.6) | 0.99 (3.9) | 0.81 (4.2) | 0.87 (0.2) | 0.95 (0.1) | 8.70 / 9.18 | 5 % | 0.84 |
+| Tunis winter wheat, sandy loam, start at 30 % of TAW | 23 | 0.99 (3.2) | 0.98 (0.8) | 0.98 (6.3) | 0.89 (4.4) | 0.90 (0.2) | 0.92 (0.2) | 5.93 / 6.45 | 9 % | 0.99 |
+| Tunis winter wheat, layered local soil, wet top / dry subsoil start | 23 | 0.87 (11.8) | 0.86 (2.0) | 0.90 (16.9) | -0.15 (20.8) | 0.74 (0.3) | 0.67 (0.3) | 6.35 / 7.87 | 24 % | 0.96 |
+| Champion (Nebraska) maize, loam, start at field capacity | 36 | 0.77 (17.5) | 0.97 (1.8) | 0.97 (20.6) | 0.24 (14.9) | 0.91 (0.4) | 0.93 (0.7) | 10.77 / 10.20 | -5 % | 0.88 |
+| Hyderabad kharif sorghum, loam, start at 50 % of TAW | 10 | 0.97 (6.9) | 1.00 (0.4) | 0.97 (9.2) | 0.95 (4.3) | 0.95 (0.3) | 0.98 (0.2) | 9.42 / 9.42 | 0 % | 0.98 |
 
 ### Ex. 7.1 Tunis wheat, local (layered) soil
 
@@ -35,13 +35,13 @@ Forcing check over the same windows: rain PBIAS -0.0 %, ETo PBIAS -0.0 %.
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 7.53 | 8.77 | 1.24 | 16 % | 1.42 | 0.20 | 0.96 |
-| Biomass | t/ha | 15.45 | 18.28 | 2.82 | 18 % | 3.11 | 0.04 | 0.96 |
+| Dry yield | t/ha | 7.53 | 8.48 | 0.95 | 13 % | 1.08 | 0.54 | 0.96 |
+| Biomass | t/ha | 15.45 | 17.68 | 2.22 | 14 % | 2.42 | 0.42 | 0.96 |
 | Harvest index | % | 48.66 | 48.00 | -0.66 | -1 % | 1.13 | -0.52 | n/a |
-| Transpiration | mm | 186.87 | 219.75 | 32.88 | 18 % | 37.21 | -0.14 | 0.91 |
-| Soil evaporation | mm | 65.00 | 59.66 | -5.34 | -8 % | 13.98 | 0.23 | 0.58 |
+| Transpiration | mm | 186.87 | 212.01 | 25.14 | 13 % | 27.93 | 0.36 | 0.94 |
+| Soil evaporation | mm | 65.00 | 65.27 | 0.27 | 0 % | 9.86 | 0.62 | 0.79 |
 | Deep percolation | mm | 6.39 | 0.00 | -6.39 | -100 % | 26.26 | -0.06 | n/a |
-| Runoff | mm | 11.70 | 51.59 | 39.89 | 341 % | 50.87 | -13.99 | 0.94 |
+| Runoff | mm | 11.70 | 51.42 | 39.72 | 340 % | 50.65 | -13.86 | 0.94 |
 | Irrigation | mm | 0.00 | 0.00 | 0.00 | n/a % | 0.00 | n/a | n/a |
 | Season length | days | 171.74 | 171.74 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
@@ -52,74 +52,74 @@ Case-specific differences:
 
 ### Ex. 7.1 Tunis wheat, sandy loam
 
-Reference: `tunis_test_1_SandyLoam_windows.OUT` (FAO AquaCrop 6.1 (Windows)). Maximum daily mass-balance error in the open-aquacrop runs: 1.2e-13 mm.
+Reference: `tunis_test_1_SandyLoam_windows.OUT` (FAO AquaCrop 6.1 (Windows)). Maximum daily mass-balance error in the open-aquacrop runs: 1.3e-13 mm.
 
 Forcing check over the same windows: rain PBIAS -0.0 %, ETo PBIAS -0.0 %.
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 8.65 | 9.31 | 0.66 | 8 % | 0.69 | -5.04 | 0.85 |
-| Biomass | t/ha | 18.03 | 19.39 | 1.36 | 8 % | 1.42 | -5.29 | 0.86 |
+| Dry yield | t/ha | 8.65 | 9.19 | 0.55 | 6 % | 0.58 | -3.31 | 0.84 |
+| Biomass | t/ha | 18.03 | 19.16 | 1.13 | 6 % | 1.20 | -3.47 | 0.85 |
 | Harvest index | % | 47.96 | 48.00 | 0.04 | 0 % | 0.15 | -0.10 | n/a |
-| Transpiration | mm | 219.65 | 235.00 | 15.35 | 7 % | 15.95 | -2.37 | 0.91 |
-| Soil evaporation | mm | 51.43 | 49.71 | -1.72 | -3 % | 3.08 | 0.91 | 0.97 |
-| Deep percolation | mm | 76.09 | 70.43 | -5.65 | -7 % | 9.03 | 0.99 | 1.00 |
-| Runoff | mm | 11.78 | 16.82 | 5.04 | 43 % | 6.52 | 0.74 | 0.97 |
+| Transpiration | mm | 219.65 | 231.93 | 12.28 | 6 % | 13.02 | -1.25 | 0.90 |
+| Soil evaporation | mm | 51.43 | 52.15 | 0.72 | 1 % | 2.67 | 0.93 | 0.97 |
+| Deep percolation | mm | 76.09 | 70.77 | -5.31 | -7 % | 8.68 | 0.99 | 1.00 |
+| Runoff | mm | 11.78 | 16.71 | 4.93 | 42 % | 6.35 | 0.76 | 0.98 |
 | Irrigation | mm | 0.00 | 0.00 | 0.00 | n/a % | 0.00 | n/a | n/a |
 | Season length | days | 171.74 | 171.74 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 ### Ex. 7.2 Tunis wheat, long-cycle local variety, sandy loam
 
-Reference: `tunis_test_2_long_windows.OUT` (FAO AquaCrop 6.1 (Windows)). Maximum daily mass-balance error in the open-aquacrop runs: 1.2e-13 mm.
+Reference: `tunis_test_2_long_windows.OUT` (FAO AquaCrop 6.1 (Windows)). Maximum daily mass-balance error in the open-aquacrop runs: 1.3e-13 mm.
 
 Forcing check over the same windows: rain PBIAS 0.0 %, ETo PBIAS -0.0 %.
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 8.66 | 9.85 | 1.19 | 14 % | 1.24 | -0.15 | 0.97 |
-| Biomass | t/ha | 19.46 | 20.55 | 1.09 | 6 % | 1.14 | 0.56 | 0.99 |
+| Dry yield | t/ha | 8.66 | 9.72 | 1.05 | 12 % | 1.12 | 0.07 | 0.97 |
+| Biomass | t/ha | 19.46 | 20.27 | 0.81 | 4 % | 0.88 | 0.74 | 0.99 |
 | Harvest index | % | 44.35 | 47.95 | 3.60 | 8 % | 4.24 | -2.74 | -0.11 |
-| Transpiration | mm | 323.17 | 336.81 | 13.64 | 4 % | 14.78 | 0.88 | 1.00 |
-| Soil evaporation | mm | 98.17 | 95.94 | -2.24 | -2 % | 3.80 | 0.95 | 0.98 |
-| Deep percolation | mm | 86.09 | 83.73 | -2.36 | -3 % | 5.74 | 1.00 | 1.00 |
-| Runoff | mm | 12.35 | 15.44 | 3.10 | 25 % | 5.13 | 0.84 | 0.97 |
+| Transpiration | mm | 323.17 | 332.15 | 8.97 | 3 % | 10.68 | 0.94 | 1.00 |
+| Soil evaporation | mm | 98.17 | 99.90 | 1.73 | 2 % | 3.68 | 0.95 | 0.98 |
+| Deep percolation | mm | 86.09 | 84.01 | -2.08 | -2 % | 5.49 | 1.00 | 1.00 |
+| Runoff | mm | 12.35 | 15.35 | 3.01 | 24 % | 4.98 | 0.85 | 0.97 |
 | Irrigation | mm | 0.00 | 0.00 | 0.00 | n/a % | 0.00 | n/a | n/a |
 | Season length | days | 228.04 | 228.04 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 ### Ex. 7.3 Tunis wheat, sandy loam, initial soil water 30 % TAW
 
-Reference: `tunis_test_3_30taw_windows.OUT` (FAO AquaCrop 6.1 (Windows)). Maximum daily mass-balance error in the open-aquacrop runs: 1.2e-13 mm.
+Reference: `tunis_test_3_30taw_windows.OUT` (FAO AquaCrop 6.1 (Windows)). Maximum daily mass-balance error in the open-aquacrop runs: 1.3e-13 mm.
 
 Forcing check over the same windows: rain PBIAS -0.0 %, ETo PBIAS -0.0 %.
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 5.79 | 6.99 | 1.20 | 21 % | 1.34 | 0.75 | 0.99 |
-| Biomass | t/ha | 11.99 | 14.56 | 2.57 | 21 % | 2.81 | 0.73 | 0.98 |
+| Dry yield | t/ha | 5.79 | 6.45 | 0.66 | 11 % | 0.76 | 0.92 | 0.99 |
+| Biomass | t/ha | 11.99 | 13.44 | 1.45 | 12 % | 1.67 | 0.90 | 0.99 |
 | Harvest index | % | 47.67 | 48.00 | 0.33 | 1 % | 2.30 | -0.02 | n/a |
-| Transpiration | mm | 143.83 | 175.67 | 31.84 | 22 % | 35.95 | 0.67 | 0.98 |
-| Soil evaporation | mm | 82.35 | 70.60 | -11.75 | -14 % | 18.54 | 0.56 | 0.94 |
-| Deep percolation | mm | 27.91 | 23.80 | -4.11 | -15 % | 7.27 | 0.98 | 1.00 |
-| Runoff | mm | 11.09 | 14.37 | 3.29 | 30 % | 4.67 | 0.86 | 0.99 |
+| Transpiration | mm | 143.83 | 159.93 | 16.10 | 11 % | 18.38 | 0.91 | 0.99 |
+| Soil evaporation | mm | 82.35 | 79.40 | -2.94 | -4 % | 8.18 | 0.91 | 0.97 |
+| Deep percolation | mm | 27.91 | 23.46 | -4.46 | -16 % | 7.82 | 0.98 | 1.00 |
+| Runoff | mm | 11.09 | 14.30 | 3.22 | 29 % | 4.59 | 0.86 | 0.99 |
 | Irrigation | mm | 0.00 | 0.00 | 0.00 | n/a % | 0.00 | n/a | n/a |
 | Season length | days | 171.74 | 171.74 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 ### Ex. 7.6 Tunis wheat sown 1 Dec, net irrigation requirement, sandy loam
 
-Reference: `tunis_test_6_windows.OUT` (FAO AquaCrop 6.1 (Windows)). Maximum daily mass-balance error in the open-aquacrop runs: 1.3e-13 mm.
+Reference: `tunis_test_6_windows.OUT` (FAO AquaCrop 6.1 (Windows)). Maximum daily mass-balance error in the open-aquacrop runs: 1.4e-13 mm.
 
 Forcing check over the same windows: rain PBIAS -0.0 %, ETo PBIAS 0.0 %.
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 8.39 | 8.85 | 0.46 | 5 % | 0.47 | -4.94 | 0.85 |
-| Biomass | t/ha | 17.48 | 18.44 | 0.96 | 6 % | 0.99 | -4.99 | 0.85 |
+| Dry yield | t/ha | 8.39 | 8.74 | 0.35 | 4 % | 0.36 | -2.51 | 0.84 |
+| Biomass | t/ha | 17.48 | 18.20 | 0.73 | 4 % | 0.76 | -2.55 | 0.84 |
 | Harvest index | % | 48.00 | 48.00 | 0.00 | 0 % | 0.00 | n/a | n/a |
-| Transpiration | mm | 326.77 | 340.56 | 13.79 | 4 % | 14.08 | 0.10 | 0.98 |
-| Soil evaporation | mm | 206.68 | 199.36 | -7.32 | -4 % | 9.65 | 0.93 | 0.99 |
-| Deep percolation | mm | 91.55 | 118.88 | 27.33 | 30 % | 34.29 | 0.83 | 0.97 |
-| Runoff | mm | 14.95 | 16.92 | 1.96 | 13 % | 4.29 | 0.87 | 0.97 |
-| Irrigation | mm | 188.59 | 224.74 | 36.15 | 19 % | 45.57 | 0.35 | 0.87 |
+| Transpiration | mm | 326.77 | 336.47 | 9.70 | 3 % | 10.10 | 0.54 | 0.98 |
+| Soil evaporation | mm | 206.68 | 202.73 | -3.95 | -2 % | 8.22 | 0.95 | 0.98 |
+| Deep percolation | mm | 91.55 | 118.45 | 26.91 | 29 % | 34.18 | 0.83 | 0.97 |
+| Runoff | mm | 14.95 | 16.85 | 1.89 | 13 % | 4.22 | 0.88 | 0.97 |
+| Irrigation | mm | 188.59 | 223.53 | 34.94 | 19 % | 44.67 | 0.38 | 0.87 |
 | Season length | days | 173.27 | 173.27 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 Case-specific differences:
@@ -135,12 +135,12 @@ Forcing check over the same windows: rain PBIAS -7.2 %, ETo PBIAS -5.5 %.
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 9.62 | 9.49 | -0.13 | -1 % | 0.72 | 0.91 | 0.96 |
-| Biomass | t/ha | 11.56 | 11.17 | -0.39 | -3 % | 0.80 | 0.90 | 0.96 |
+| Dry yield | t/ha | 9.62 | 9.43 | -0.19 | -2 % | 0.72 | 0.91 | 0.96 |
+| Biomass | t/ha | 11.56 | 11.10 | -0.46 | -4 % | 0.84 | 0.89 | 0.96 |
 | Harvest index | % | 82.55 | 85.00 | 2.45 | 3 % | 4.16 | -0.53 | n/a |
-| Transpiration | mm | 206.00 | 202.66 | -3.34 | -2 % | 10.51 | 0.91 | 0.96 |
-| Soil evaporation | mm | 97.10 | 92.76 | -4.34 | -4 % | 9.78 | 0.32 | 0.74 |
-| Deep percolation | mm | 35.03 | 33.74 | -1.29 | -4 % | 4.31 | 0.98 | 0.99 |
+| Transpiration | mm | 206.00 | 201.47 | -4.53 | -2 % | 10.86 | 0.90 | 0.96 |
+| Soil evaporation | mm | 97.10 | 93.70 | -3.40 | -4 % | 9.24 | 0.39 | 0.75 |
+| Deep percolation | mm | 35.03 | 33.91 | -1.12 | -3 % | 4.12 | 0.98 | 0.99 |
 | Runoff | mm | 10.90 | 11.65 | 0.75 | 7 % | 3.80 | 0.81 | 0.90 |
 | Irrigation | mm | 0.00 | 0.00 | 0.00 | n/a % | 0.00 | n/a | n/a |
 | Season length | days | 125.00 | 117.53 | -7.47 | -6 % | 9.78 | n/a | n/a |
@@ -152,22 +152,22 @@ Case-specific differences:
 
 ### AquaCrop v7.3 test case: seeded alfalfa, Ottawa 2014, daily, sowing to first cut
 
-Reference: `ottawa_v7/OttawaPRMday.OUT` (FAO/KU Leuven AquaCrop v7.3 (open-source Fortran)). Maximum daily mass-balance error in the open-aquacrop runs: 2.6e-13 mm.
+Reference: `ottawa_v7/OttawaPRMday.OUT` (FAO/KU Leuven AquaCrop v7.3 (open-source Fortran)). Maximum daily mass-balance error in the open-aquacrop runs: 2.7e-13 mm.
 
 54 days.
 
 | Variable | Units | Mean ref | Mean sim | Bias | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|
-| CC | % | 38.04 | 64.58 | 26.54 | 30.39 | -1.62 | 1.00 |
-| SoilWater_0_1m | mm | 275.17 | 270.94 | -4.24 | 5.60 | 0.71 | 0.95 |
-| SoilWater_0_3m | mm | 853.23 | 851.00 | -2.23 | 2.74 | 0.95 | 0.99 |
-| Biomass | t/ha | 1.91 | 1.40 | -0.51 | 0.64 | 0.83 | 1.00 |
-| E | mm/d | 1.43 | 0.72 | -0.71 | 0.85 | -0.70 | 0.86 |
-| Tr | mm/d | 2.04 | 2.93 | 0.89 | 1.04 | 0.24 | 1.00 |
+| CC | % | 38.04 | 63.90 | 25.85 | 29.96 | -1.54 | 1.00 |
+| SoilWater_0_1m | mm | 275.17 | 271.03 | -4.15 | 5.58 | 0.71 | 0.95 |
+| SoilWater_0_3m | mm | 853.23 | 851.10 | -2.13 | 2.65 | 0.95 | 0.99 |
+| Biomass | t/ha | 1.91 | 1.38 | -0.53 | 0.66 | 0.81 | 1.00 |
+| E | mm/d | 1.43 | 0.73 | -0.69 | 0.84 | -0.67 | 0.86 |
+| Tr | mm/d | 2.04 | 2.91 | 0.87 | 1.02 | 0.27 | 1.00 |
 | RootDepth | m | 1.01 | 0.75 | -0.26 | 0.28 | 0.43 | 0.99 |
 | GDD_day | degC d | 12.72 | 12.72 | 0.00 | 0.03 | 1.00 | 1.00 |
 
-Cumulative over the window (sim / ref): E_mm 38.8 / 77.0, Tr_mm 158.4 / 110.2, Drain_mm 11.5 / 17.2, Runoff_mm 5.0 / 4.4.
+Cumulative over the window (sim / ref): E_mm 39.6 / 77.0, Tr_mm 156.9 / 110.2, Drain_mm 12.1 / 17.2, Runoff_mm 5.0 / 4.4.
 
 Case-specific differences:
 
@@ -178,89 +178,89 @@ Case-specific differences:
 
 ### Tunis winter wheat, sandy loam, wet top / dry subsoil start
 
-Reference: `aquacrop_v7/v7_tunis_wheat_sandyloam_day.csv.gz` (AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7). Maximum daily mass-balance error in the open-aquacrop runs: 1.3e-13 mm.
+Reference: `aquacrop_v7/v7_tunis_wheat_sandyloam_day.csv.gz` (AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7). Maximum daily mass-balance error in the open-aquacrop runs: 1.4e-13 mm.
 
 23 seasons, 3950 days. Daily, pooled:
 
 | Variable | Units | Mean ref | Mean sim | Bias | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|
-| Canopy cover | % | 71.07 | 72.56 | 1.49 | 1.90 | 1.00 | 1.00 |
-| Biomass | t/ha | 8.91 | 9.44 | 0.54 | 0.74 | 0.99 | 1.00 |
-| Soil water, whole profile | mm | 285.07 | 284.43 | -0.64 | 3.94 | 0.99 | 1.00 |
-| Soil water, 0-0.3 m | mm | 60.37 | 58.52 | -1.85 | 4.23 | 0.81 | 0.92 |
-| Soil evaporation | mm/d | 0.33 | 0.29 | -0.04 | 0.19 | 0.87 | 0.94 |
-| Transpiration | mm/d | 1.28 | 1.36 | 0.08 | 0.15 | 0.94 | 0.98 |
+| Canopy cover | % | 71.07 | 71.16 | 0.09 | 1.04 | 1.00 | 1.00 |
+| Biomass | t/ha | 8.91 | 9.32 | 0.41 | 0.61 | 0.99 | 1.00 |
+| Soil water, whole profile | mm | 285.07 | 284.71 | -0.36 | 3.95 | 0.99 | 0.99 |
+| Soil water, 0-0.3 m | mm | 60.37 | 58.50 | -1.87 | 4.19 | 0.81 | 0.92 |
+| Soil evaporation | mm/d | 0.33 | 0.30 | -0.02 | 0.19 | 0.87 | 0.94 |
+| Transpiration | mm/d | 1.28 | 1.35 | 0.06 | 0.14 | 0.95 | 0.98 |
 | Root depth | m | 1.35 | 1.31 | -0.04 | 0.08 | 0.93 | 0.99 |
 
 Seasonal:
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 8.70 | 9.29 | 0.59 | 7 % | 0.63 | -1.57 | 0.85 |
-| Biomass | t/ha | 18.12 | 19.36 | 1.23 | 7 % | 1.32 | -1.54 | 0.84 |
+| Dry yield | t/ha | 8.70 | 9.18 | 0.48 | 5 % | 0.53 | -0.79 | 0.84 |
+| Biomass | t/ha | 18.12 | 19.12 | 1.00 | 5 % | 1.10 | -0.77 | 0.84 |
 | Harvest index | % | 48.00 | 48.00 | 0.00 | 0 % | 0.10 | -0.00 | n/a |
-| Transpiration | mm | 220.31 | 234.19 | 13.88 | 6 % | 15.40 | -1.09 | 0.80 |
-| Soil evaporation | mm | 56.33 | 49.72 | -6.61 | -12 % | 7.02 | 0.52 | 0.97 |
-| Deep percolation | mm | 62.30 | 61.07 | -1.23 | -2 % | 2.96 | 1.00 | 1.00 |
-| Runoff | mm | 17.50 | 16.82 | -0.68 | -4 % | 1.63 | 0.99 | 1.00 |
+| Transpiration | mm | 220.31 | 231.11 | 10.80 | 5 % | 12.68 | -0.42 | 0.80 |
+| Soil evaporation | mm | 56.33 | 52.20 | -4.13 | -7 % | 4.72 | 0.78 | 0.98 |
+| Deep percolation | mm | 62.30 | 61.38 | -0.92 | -1 % | 2.79 | 1.00 | 1.00 |
+| Runoff | mm | 17.50 | 16.71 | -0.79 | -5 % | 1.69 | 0.99 | 1.00 |
 | Season length | days | 171.74 | 171.74 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 ### Tunis winter wheat, sandy loam, start at 30 % of TAW
 
-Reference: `aquacrop_v7/v7_tunis_wheat_dry_start_day.csv.gz` (AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7). Maximum daily mass-balance error in the open-aquacrop runs: 1.2e-13 mm.
+Reference: `aquacrop_v7/v7_tunis_wheat_dry_start_day.csv.gz` (AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7). Maximum daily mass-balance error in the open-aquacrop runs: 1.1e-13 mm.
 
 23 seasons, 3950 days. Daily, pooled:
 
 | Variable | Units | Mean ref | Mean sim | Bias | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|
-| Canopy cover | % | 49.17 | 54.13 | 4.96 | 13.01 | 0.85 | 0.94 |
-| Biomass | t/ha | 5.92 | 6.54 | 0.63 | 1.20 | 0.95 | 0.99 |
-| Soil water, whole profile | mm | 241.84 | 238.76 | -3.08 | 7.25 | 0.98 | 0.99 |
-| Soil water, 0-0.3 m | mm | 54.89 | 53.00 | -1.88 | 4.44 | 0.89 | 0.95 |
-| Soil evaporation | mm/d | 0.50 | 0.41 | -0.09 | 0.27 | 0.77 | 0.89 |
-| Transpiration | mm/d | 0.86 | 1.02 | 0.16 | 0.34 | 0.69 | 0.90 |
+| Canopy cover | % | 49.17 | 48.27 | -0.90 | 3.20 | 0.99 | 1.00 |
+| Biomass | t/ha | 5.92 | 6.34 | 0.43 | 0.76 | 0.98 | 1.00 |
+| Soil water, whole profile | mm | 241.84 | 239.80 | -2.03 | 6.31 | 0.98 | 0.99 |
+| Soil water, 0-0.3 m | mm | 54.89 | 52.99 | -1.90 | 4.43 | 0.89 | 0.95 |
+| Soil evaporation | mm/d | 0.50 | 0.46 | -0.04 | 0.17 | 0.90 | 0.96 |
+| Transpiration | mm/d | 0.86 | 0.93 | 0.07 | 0.17 | 0.92 | 0.97 |
 | Root depth | m | 1.35 | 1.31 | -0.04 | 0.08 | 0.93 | 0.99 |
 
 Seasonal:
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 5.93 | 6.99 | 1.06 | 18 % | 1.26 | 0.79 | 0.98 |
-| Biomass | t/ha | 12.39 | 14.57 | 2.18 | 18 % | 2.52 | 0.79 | 0.98 |
+| Dry yield | t/ha | 5.93 | 6.45 | 0.52 | 9 % | 0.64 | 0.95 | 0.99 |
+| Biomass | t/ha | 12.39 | 13.44 | 1.06 | 9 % | 1.32 | 0.94 | 0.99 |
 | Harvest index | % | 45.76 | 48.00 | 2.24 | 5 % | 10.07 | -0.05 | n/a |
-| Transpiration | mm | 148.14 | 175.67 | 27.53 | 19 % | 33.42 | 0.72 | 0.97 |
-| Soil evaporation | mm | 85.86 | 70.60 | -15.26 | -18 % | 23.26 | 0.45 | 0.94 |
-| Deep percolation | mm | 25.22 | 23.80 | -1.42 | -6 % | 3.58 | 0.99 | 1.00 |
-| Runoff | mm | 15.32 | 14.37 | -0.95 | -6 % | 1.26 | 0.99 | 1.00 |
+| Transpiration | mm | 148.14 | 159.93 | 11.79 | 8 % | 14.95 | 0.94 | 0.99 |
+| Soil evaporation | mm | 85.86 | 79.40 | -6.45 | -8 % | 10.64 | 0.88 | 0.99 |
+| Deep percolation | mm | 25.22 | 23.46 | -1.76 | -7 % | 4.10 | 0.99 | 1.00 |
+| Runoff | mm | 15.32 | 14.30 | -1.02 | -7 % | 1.34 | 0.99 | 1.00 |
 | Season length | days | 171.74 | 171.74 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 ### Tunis winter wheat, layered local soil, wet top / dry subsoil start
 
-Reference: `aquacrop_v7/v7_tunis_wheat_local_soil_day.csv.gz` (AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7). Maximum daily mass-balance error in the open-aquacrop runs: 1.4e-13 mm.
+Reference: `aquacrop_v7/v7_tunis_wheat_local_soil_day.csv.gz` (AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7). Maximum daily mass-balance error in the open-aquacrop runs: 1.6e-13 mm.
 
 23 seasons, 3950 days. Daily, pooled:
 
 | Variable | Units | Mean ref | Mean sim | Bias | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|
-| Canopy cover | % | 52.38 | 65.03 | 12.65 | 19.31 | 0.65 | 0.90 |
-| Biomass | t/ha | 6.44 | 8.25 | 1.82 | 2.48 | 0.79 | 0.97 |
-| Soil water, whole profile | mm | 319.78 | 303.47 | -16.30 | 18.73 | 0.88 | 0.99 |
-| Soil water, 0-0.3 m | mm | 105.40 | 86.91 | -18.48 | 21.26 | -0.20 | 0.84 |
-| Soil evaporation | mm/d | 0.52 | 0.38 | -0.14 | 0.35 | 0.62 | 0.84 |
-| Transpiration | mm/d | 0.91 | 1.21 | 0.30 | 0.42 | 0.44 | 0.87 |
+| Canopy cover | % | 52.38 | 60.10 | 7.72 | 11.80 | 0.87 | 0.96 |
+| Biomass | t/ha | 6.44 | 7.94 | 1.51 | 1.99 | 0.86 | 0.98 |
+| Soil water, whole profile | mm | 319.78 | 304.76 | -15.02 | 16.87 | 0.90 | 0.99 |
+| Soil water, 0-0.3 m | mm | 105.40 | 87.40 | -18.00 | 20.76 | -0.15 | 0.85 |
+| Soil evaporation | mm/d | 0.52 | 0.43 | -0.10 | 0.29 | 0.74 | 0.88 |
+| Transpiration | mm/d | 0.91 | 1.14 | 0.23 | 0.32 | 0.67 | 0.92 |
 | Root depth | m | 1.35 | 1.31 | -0.04 | 0.08 | 0.93 | 0.99 |
 
 Seasonal:
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 6.35 | 8.28 | 1.93 | 30 % | 2.14 | 0.05 | 0.95 |
-| Biomass | t/ha | 13.22 | 17.26 | 4.04 | 31 % | 4.44 | -0.01 | 0.95 |
+| Dry yield | t/ha | 6.35 | 7.87 | 1.52 | 24 % | 1.64 | 0.44 | 0.96 |
+| Biomass | t/ha | 13.22 | 16.39 | 3.17 | 24 % | 3.41 | 0.41 | 0.96 |
 | Harvest index | % | 47.56 | 48.00 | 0.44 | 1 % | 2.22 | -0.04 | n/a |
-| Transpiration | mm | 156.57 | 207.24 | 50.68 | 32 % | 56.10 | -0.28 | 0.91 |
-| Soil evaporation | mm | 89.97 | 65.51 | -24.45 | -27 % | 32.10 | -0.46 | 0.70 |
+| Transpiration | mm | 156.57 | 195.99 | 39.42 | 25 % | 42.58 | 0.26 | 0.95 |
+| Soil evaporation | mm | 89.97 | 73.00 | -16.97 | -19 % | 23.05 | 0.25 | 0.85 |
 | Deep percolation | mm | 0.08 | 0.00 | -0.08 | -100 % | 0.38 | -0.05 | n/a |
-| Runoff | mm | 52.14 | 50.80 | -1.34 | -3 % | 4.27 | 0.99 | 1.00 |
+| Runoff | mm | 52.14 | 50.68 | -1.47 | -3 % | 4.41 | 0.99 | 1.00 |
 | Season length | days | 171.74 | 171.74 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 Case-specific differences:
@@ -269,31 +269,31 @@ Case-specific differences:
 
 ### Champion (Nebraska) maize, loam, start at field capacity
 
-Reference: `aquacrop_v7/v7_champion_maize_day.csv.gz` (AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7). Maximum daily mass-balance error in the open-aquacrop runs: 2.5e-13 mm.
+Reference: `aquacrop_v7/v7_champion_maize_day.csv.gz` (AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7). Maximum daily mass-balance error in the open-aquacrop runs: 2.7e-13 mm.
 
 36 seasons, 6954 days. Daily, pooled:
 
 | Variable | Units | Mean ref | Mean sim | Bias | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|
-| Canopy cover | % | 47.77 | 41.35 | -6.41 | 14.55 | 0.84 | 0.93 |
-| Biomass | t/ha | 13.40 | 13.61 | 0.21 | 1.51 | 0.98 | 0.99 |
-| Soil water, whole profile | mm | 538.53 | 541.59 | 3.07 | 13.10 | 0.99 | 0.99 |
-| Soil water, 0-0.3 m | mm | 70.73 | 60.81 | -9.93 | 15.42 | 0.19 | 0.77 |
-| Soil evaporation | mm/d | 0.87 | 0.87 | -0.01 | 0.28 | 0.94 | 0.97 |
-| Transpiration | mm/d | 2.14 | 2.10 | -0.03 | 0.57 | 0.95 | 0.98 |
+| Canopy cover | % | 47.77 | 38.51 | -9.26 | 17.47 | 0.77 | 0.91 |
+| Biomass | t/ha | 13.40 | 13.00 | -0.40 | 1.80 | 0.97 | 0.99 |
+| Soil water, whole profile | mm | 538.53 | 548.16 | 9.63 | 20.64 | 0.97 | 0.99 |
+| Soil water, 0-0.3 m | mm | 70.73 | 61.19 | -9.54 | 14.92 | 0.24 | 0.79 |
+| Soil evaporation | mm/d | 0.87 | 0.90 | 0.03 | 0.36 | 0.91 | 0.96 |
+| Transpiration | mm/d | 2.14 | 1.97 | -0.17 | 0.66 | 0.93 | 0.97 |
 | Root depth | m | 1.61 | 1.54 | -0.06 | 0.11 | 0.98 | 0.99 |
 
 Seasonal:
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 10.77 | 10.99 | 0.23 | 2 % | 1.51 | 0.82 | 0.91 |
-| Biomass | t/ha | 23.07 | 22.96 | -0.11 | -0 % | 2.54 | 0.81 | 0.95 |
+| Dry yield | t/ha | 10.77 | 10.20 | -0.56 | -5 % | 1.82 | 0.74 | 0.88 |
+| Biomass | t/ha | 23.07 | 21.31 | -1.77 | -8 % | 3.23 | 0.69 | 0.94 |
 | Harvest index | % | 44.85 | 47.79 | 2.95 | 7 % | 10.67 | -0.02 | 0.62 |
-| Transpiration | mm | 412.84 | 406.48 | -6.36 | -2 % | 34.06 | 0.85 | 0.95 |
-| Soil evaporation | mm | 168.56 | 167.18 | -1.38 | -1 % | 10.17 | 0.96 | 0.98 |
-| Deep percolation | mm | 21.24 | 24.47 | 3.23 | 15 % | 4.10 | 0.97 | 1.00 |
-| Runoff | mm | 24.34 | 15.34 | -9.00 | -37 % | 12.11 | 0.69 | 0.95 |
+| Transpiration | mm | 412.84 | 380.52 | -32.32 | -8 % | 50.48 | 0.66 | 0.94 |
+| Soil evaporation | mm | 168.56 | 174.63 | 6.07 | 4 % | 12.82 | 0.93 | 0.97 |
+| Deep percolation | mm | 21.24 | 24.51 | 3.27 | 15 % | 4.13 | 0.97 | 1.00 |
+| Runoff | mm | 24.34 | 15.49 | -8.85 | -36 % | 11.88 | 0.70 | 0.95 |
 | Season length | days | 193.17 | 193.17 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 ### Hyderabad kharif sorghum, loam, start at 50 % of TAW
@@ -304,25 +304,25 @@ Reference: `aquacrop_v7/v7_hyderabad_sorghum_day.csv.gz` (AquaCrop v7 open-sourc
 
 | Variable | Units | Mean ref | Mean sim | Bias | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|
-| Canopy cover | % | 53.48 | 53.67 | 0.18 | 8.18 | 0.95 | 0.98 |
-| Biomass | t/ha | 7.54 | 7.40 | -0.14 | 0.47 | 1.00 | 1.00 |
-| Soil water, whole profile | mm | 461.42 | 467.90 | 6.47 | 9.52 | 0.97 | 1.00 |
-| Soil water, 0-0.3 m | mm | 83.74 | 83.42 | -0.32 | 4.35 | 0.95 | 0.98 |
-| Soil evaporation | mm/d | 1.06 | 1.03 | -0.03 | 0.35 | 0.93 | 0.97 |
-| Transpiration | mm/d | 2.44 | 2.42 | -0.02 | 0.29 | 0.97 | 0.99 |
+| Canopy cover | % | 53.48 | 52.80 | -0.68 | 6.94 | 0.97 | 0.98 |
+| Biomass | t/ha | 7.54 | 7.47 | -0.08 | 0.37 | 1.00 | 1.00 |
+| Soil water, whole profile | mm | 461.42 | 467.54 | 6.12 | 9.22 | 0.97 | 1.00 |
+| Soil water, 0-0.3 m | mm | 83.74 | 83.32 | -0.41 | 4.28 | 0.95 | 0.98 |
+| Soil evaporation | mm/d | 1.06 | 1.04 | -0.01 | 0.31 | 0.95 | 0.97 |
+| Transpiration | mm/d | 2.44 | 2.41 | -0.03 | 0.23 | 0.98 | 0.99 |
 | Root depth | m | 1.17 | 1.09 | -0.08 | 0.10 | 0.96 | 1.00 |
 
 Seasonal:
 
 | Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |
 |---|---|---|---|---|---|---|---|---|
-| Dry yield | t/ha | 9.42 | 9.48 | 0.06 | 1 % | 0.36 | 0.95 | 0.97 |
-| Biomass | t/ha | 20.87 | 21.07 | 0.20 | 1 % | 0.57 | 0.97 | 0.99 |
+| Dry yield | t/ha | 9.42 | 9.42 | 0.00 | 0 % | 0.42 | 0.93 | 0.98 |
+| Biomass | t/ha | 20.87 | 20.94 | 0.07 | 0 % | 0.68 | 0.96 | 0.99 |
 | Harvest index | % | 45.16 | 45.00 | -0.16 | -0 % | 0.85 | -0.04 | n/a |
-| Transpiration | mm | 246.74 | 245.13 | -1.61 | -1 % | 6.97 | 0.98 | 0.99 |
-| Soil evaporation | mm | 106.92 | 103.98 | -2.94 | -3 % | 7.52 | 0.60 | 0.81 |
-| Deep percolation | mm | 17.48 | 17.61 | 0.13 | 1 % | 3.82 | 0.98 | 0.99 |
-| Runoff | mm | 200.31 | 194.94 | -5.37 | -3 % | 7.24 | 1.00 | 1.00 |
+| Transpiration | mm | 246.74 | 243.76 | -2.98 | -1 % | 9.25 | 0.96 | 0.99 |
+| Soil evaporation | mm | 106.92 | 105.67 | -1.25 | -1 % | 5.16 | 0.81 | 0.93 |
+| Deep percolation | mm | 17.48 | 17.70 | 0.22 | 1 % | 4.12 | 0.97 | 0.99 |
+| Runoff | mm | 200.31 | 194.57 | -5.74 | -3 % | 6.46 | 1.00 | 1.00 |
 | Season length | days | 101.30 | 101.30 | 0.00 | 0 % | 0.00 | 1.00 | 1.00 |
 
 ## Structural differences common to all cases
