@@ -19,12 +19,14 @@ From the AquaCrop-OSPy repository, <https://github.com/aquacropos/aquacrop>,
 | `tunis_test_3_30taw_windows.OUT` | Ex. 7.3, initial soil water 30 % TAW |
 | `tunis_test_6_windows.OUT` | Ex. 7.6, sown 1 December, net irrigation requirement |
 | `potato_windows.OUT` | Ex. 9.1, potato, Brussels, loam |
+| `champion_climate.txt` | Daily Tmin, Tmax, rain, ETo, Champion (Nebraska) 1982-2018 (AquaCrop-OSPy example climate) |
+| `hyderabad_climate.txt` | Daily Tmin, Tmax, rain, ETo, Hyderabad 2000-2010 (AquaCrop-OSPy example climate) |
 
 The run set-ups (soil, initial conditions, sowing dates, irrigation) follow the
 AquaCrop-OSPy comparison notebook `docs/notebooks/05_comparison.ipynb`, which
 reproduces these FAO AquaCrop Training Handbook exercises.
 
-`crops.json` holds the FAO default crop parameters (`WheatGDD`, `PotatoLocalGDD`)
+`crops.json` holds the FAO default crop parameters (`WheatGDD`, `PotatoLocalGDD`, `MaizeGDD`, `SorghumGDD`)
 as transcribed in AquaCrop-OSPy `aquacrop/entities/crops/crop_params.py` (same
 commit and licence).
 
@@ -38,3 +40,12 @@ commit `0e653273fff32fdba01c4555a5f6e21adc707094`
 `OttawaPRMday.OUT` and `OttawaPRMseason.OUT` are the reference outputs that KU
 Leuven ships for verifying the AquaCrop executable; the other files are the
 inputs of that run (Ottawa 2014-2016 seeded alfalfa).
+
+## AquaCrop v7 daily references (`aquacrop_v7/`)
+
+Generated for this repository by running the official open-source AquaCrop
+(<https://github.com/KUL-RSDA/AquaCrop>, commit
+`0e653273fff32fdba01c4555a5f6e21adc707094`, BSD 3-Clause licence, © KU Leuven)
+with `benchmarks/aquacrop_v7/run_reference.sh`, on the climates and FAO crop
+parameters listed above. `*PRMseason.OUT` are AquaCrop's season outputs unchanged;
+`*_day.csv.gz` hold selected columns of its daily output (`PRMday.OUT`).

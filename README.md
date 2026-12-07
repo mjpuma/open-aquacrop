@@ -176,10 +176,10 @@ AGENTS.md                    physical invariants for AI coding agents
 | Compartment bounds $`0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}`$ | Verified by unit tests |
 | Python / JavaScript parity | Verified by unit test (when Node.js is available) |
 | Benchmark harness vs official FAO AquaCrop output ([`benchmarks/`](benchmarks/README.md)) | Added: runs and reports, agreement not yet achieved |
-| Benchmark: Tunis wheat, FAO Training Handbook Ex. 7.1-7.6 (AquaCrop 6.1, 22-23 seasons each) | Phenology and forcing match; yield bias −50 % to +15 % ([results](benchmarks/RESULTS.md)) |
-| Benchmark: Brussels potato, Ex. 9.1 (AquaCrop 6.1, 30 seasons) | Yield bias −5 %, NSE 0.87 ([results](benchmarks/RESULTS.md)) |
-| Benchmark: Ottawa alfalfa, daily (AquaCrop v7.3 reference test case) | Soil water NSE 0.89; canopy cover too high ([results](benchmarks/RESULTS.md)) |
-| Benchmark vs AquaCrop v7.x: Davis maize, Hyderabad sorghum | Planned (no public reference output found yet) |
+| Benchmark: Tunis wheat, FAO Training Handbook Ex. 7.1-7.6 (AquaCrop 6.1, 22-23 seasons each) | Phenology and forcing match; yield bias +5 % to +21 % ([results](benchmarks/RESULTS.md)) |
+| Benchmark: Brussels potato, Ex. 9.1 (AquaCrop 6.1, 30 seasons) | Yield bias −1 %, NSE 0.91 ([results](benchmarks/RESULTS.md)) |
+| Benchmark: Ottawa alfalfa, daily (AquaCrop v7.3 reference test case) | Canopy cover too high (soil fertility not represented) ([results](benchmarks/RESULTS.md)) |
+| Benchmark: daily runs of the official AquaCrop v7 build (Tunis wheat ×3, Champion maize, Hyderabad sorghum) | Canopy cover NSE 0.84-1.00 (0.65 on the layered soil); yield within ±7 % except the dry-start (+18 %) and layered-soil (+30 %) cases ([results](benchmarks/RESULTS.md)) |
 | Groundwater capillary rise, ponding/bunds, salt transport | Not implemented |
 
 The benchmarks show structural gaps that are listed in

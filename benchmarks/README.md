@@ -26,48 +26,72 @@ python3 benchmarks/fao_benchmark.py --write    # rewrite RESULTS.md and results/
 | Tunis winter wheat, Training Handbook Ex. 7.1 (local layered soil; sandy loam), 7.2 (long-cycle variety), 7.3 (dry start, 30 % TAW), 7.6 (1 Dec sowing, net irrigation) | AquaCrop 6.1 Windows, 22-23 seasons each, 1979-2002 | seasonal |
 | Brussels potato, Ex. 9.1 | AquaCrop 6.1 Windows, 30 seasons, 1976-2005 | seasonal |
 | Ottawa seeded alfalfa, sowing to first cut | AquaCrop v7.3 open-source reference test case | daily (54 days) |
+| Tunis winter wheat on sandy loam (wet start and 30 % TAW start) and on the layered local soil | official AquaCrop v7 build, 23 seasons each | daily |
+| Champion (Nebraska) maize on loam, sown 1 May | official AquaCrop v7 build, 36 seasons, 1982-2017 | daily |
+| Hyderabad kharif sorghum on loam, sown 15 June | official AquaCrop v7 build, 10 seasons, 2000-2009 | daily |
 
 No parameter was calibrated. FAO inputs are mapped one-to-one (see
 `fao_crop_to_params`); where the engine cannot represent an input, the report
 says so instead of tuning another parameter to compensate.
 
-The Davis maize and Hyderabad sorghum cases in the original roadmap have no
-official reference output in the public sources used here. They can be added the
-same way once AquaCrop v7.x daily `.OUT` files are produced for them.
+### Daily references from the official AquaCrop build
+
+[`aquacrop_v7/`](aquacrop_v7/) generates daily references with the official
+open-source AquaCrop of KU Leuven (Fortran, BSD-3). `run_reference.sh` clones and
+builds it, checks that the build reproduces the reference output of its own test
+case bit for bit, writes the projects (`make_projects.py`, from `cases.py`), runs
+them and condenses the daily output into
+[`fao/reference/aquacrop_v7/`](fao/reference/aquacrop_v7/) (`extract_reference.py`).
+It needs `gfortran` and `make`:
+
+```bash
+benchmarks/aquacrop_v7/run_reference.sh            # clone, build and regenerate
+benchmarks/aquacrop_v7/run_reference.sh /path/to/AquaCrop   # use an existing checkout
+```
+
+The Tunis cases repeat the Training Handbook set-up; on the sandy loam the v7 runs
+give a mean yield of 8.70 t/ha against 8.65 t/ha from AquaCrop 6.1, which checks
+the reconstruction.
 
 ## Findings (open-aquacrop 0.1.0, December 2026)
 
-**What already agrees.** Forcing is aligned exactly (season rain and ETo match the
-AquaCrop totals). GDD phenology is identical: maturity dates match the reference in
-every Tunis season, and daily GDD in the Ottawa run matches to 0.03 °C·d RMSE.
-Daily mass balance closes to ~1e-13 mm in every benchmark run. Deep percolation on
-the sandy loam is close (PBIAS 2-4 %, NSE 0.99). Harvest index matches when the
-crop is not stressed.
+The AquaCrop algorithms below were ported one at a time, and each was measured
+against the daily references before it was kept: the ETo adjustment of the
+stress thresholds p, the top-soil stress rule, AquaCrop canopy senescence
+(episode-based early senescence, dormancy, protected seedling, natural decline),
+ageing of KcTr,x with the CO₂ effect and the withered-canopy transpiration factor,
+curve-number runoff with AquaCrop's CN I/III polynomials, and the two-stage soil
+evaporation with an expanding evaporating layer and the late-season canopy effect.
+See [`RESULTS.md`](RESULTS.md) for the current numbers.
 
-**Main structural gaps, in order of impact.**
+**What agrees.** Forcing and GDD phenology match the references exactly. Daily mass
+balance closes to ~1e-13 mm in every run. Against the daily v7 references, outside
+the layered-soil case, canopy cover has NSE 0.84-1.00, transpiration 0.69-0.97,
+profile soil water 0.97-0.99 and soil evaporation 0.77-0.94, and seasonal runoff
+is within 6 % except for maize (−37 %). Yield is within ±7 % for the well-watered
+wheat, maize, sorghum and potato cases.
 
-1. **No ETo adjustment of the stress thresholds p** (FAO-66 / AquaCrop
-   `ETadj`: p_adj = p + 0.04 (5 − ETo) log10(10 − 9p)). In the Tunis winter
-   (ETo ≈ 1-2 mm/d) AquaCrop's thresholds are ~0.1 higher, so the crop tolerates far
-   more depletion. Without it, a dry start (Ex. 7.3) triggers early senescence at
-   emergence and the canopy never recovers: yield PBIAS is −50 %, and several wet
-   years yield almost nothing. A trial run of the adjustment (not committed) moved Ex.
-   7.3 to −12 % and the layered-soil case from −17 % to +6 %, while the well-watered
-   cases moved by only one percentage point.
-2. **Transpiration and biomass ~15 % too high under no stress** (Ex. 7.1 sandy
-   loam, Ex. 7.6). Likely causes: no ageing decline of KcTr,x (fage) and no reduction
-   of transpiration after senescence starts, and no temperature stress on biomass
-   (AquaCrop reports 5-12 % "TempStr" in these runs). The reference yields vary little
-   between years here, so NSE is strongly negative even though r ≈ 0.87.
-3. **Soil evaporation too high** (PBIAS +20 % when well watered, up to +90 % on dry
-   starts). The evaporating layer is fixed at 0.15 m, and there is no late-season
-   canopy-shading adjustment.
-4. **Runoff**: −75 to −90 % on the sandy loam and loam (CN 46-61), +97 % on the CN 72
-   Tunis soil. The antecedent-moisture adjustment of CN differs from AquaCrop's.
-5. **Net irrigation**: the engine refills to field capacity whenever the threshold is
-   crossed; AquaCrop adds only what holds the root zone at the threshold. This gives
-   +45 % irrigation and +45 % drainage in Ex. 7.6.
-6. **Inputs that cannot be represented**: layered soils, soil-fertility response
-   curves (Ottawa canopy cover is +26 points too high), the separate yield-formation
-   duration (YldForm), water-stress effects on HI, and cold-stress pollination
-   failure.
+**Unexplained.** Runoff against the AquaCrop 6.1 seasonal outputs is +7 % to +43 %,
+and +340 % on the layered Tunis soil, although the same set-ups agree within 6 %
+with the v7 runs. The cause (the 6.1 soil files or a change between versions) has
+not been found.
+
+**Remaining structural gaps, in order of impact.**
+
+1. **Layered soils.** The engine has one soil; the layered Tunis soil becomes a
+   thickness-weighted uniform soil. That case has the largest errors (yield +30 %,
+   top-soil water NSE −0.2).
+2. **Dry starts.** With the soil at 30 % TAW at sowing, yield is +18 % to +21 %.
+   AquaCrop delays germination until the top soil holds 20 % of TAW and reduces HI
+   under water stress before and during yield formation; neither is in the engine.
+3. **Harvest index.** HI builds up linearly to maturity; AquaCrop uses a logistic
+   build-up over the yield-formation period and caps it at HI0.
+4. **Net irrigation**: the engine refills to field capacity whenever the threshold is
+   crossed; AquaCrop adds only what holds the root zone at the threshold. Ex. 7.6
+   still has about +30 % drainage.
+5. **Soil fertility**: AquaCrop's fertility stress also reduces CGC and CCx and adds a
+   canopy decline; the engine scales WP only. Ottawa canopy cover is ~26 points
+   too high for this reason.
+6. **Infiltration**: one Ksat-limited cascade, instead of AquaCrop's
+   compartment-by-compartment infiltration with surface storage; this likely
+   explains the remaining maize runoff gap.
