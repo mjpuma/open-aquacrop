@@ -38,7 +38,7 @@ evaporation store $`W_{\mathrm{surf}}`$ and the depth of the evaporating layer $
 
 Each day is computed in the following order: (i) thermal time and phenology,
 (ii) root depth, (iii) irrigation decision, (iv) runoff and infiltration,
-(v) gravity drainage, (vi) stress coefficients, (vii) canopy cover, (viii) soil
+(v) gravity drainage and the germination check, (vi) stress coefficients, (vii) canopy cover, (viii) soil
 evaporation, (ix) transpiration and root water uptake, (x) biomass, pollination and
 harvest index, (xi) mass-balance check.
 
@@ -66,6 +66,18 @@ Thermal time accumulates from sowing until physiological maturity
 ($`GDD_t \ge GDD_{\mathrm{mat}}`$), after which the crop is harvested and the soil is
 simulated as bare fallow. Emergence occurs when $`GDD_t \ge GDD_{\mathrm{em}}`$, at
 which point $`CC = CC_0`$.
+
+*Germination.* A sown crop germinates on the first day (after that day's infiltration
+and drainage) on which the water held in the top $`Z_{r,0}`$ m reaches 20 % of its
+total available water (AquaCrop TAWGermination):
+
+```math
+W_{Z_{r,0}} \ge W_{Z_{r,0}}^{PWP} + 0.20\,\big(W_{Z_{r,0}}^{FC} - W_{Z_{r,0}}^{PWP}\big).
+\qquad\qquad (2b)
+```
+
+Until then $`GDD_t`$ is reset to 0 at the end of each day's check, so thermal time,
+emergence and root growth start from germination. Transplanted crops skip the check.
 
 The effective rooting depth expands linearly in thermal time from emergence to the
 time of maximum rooting depth $`GDD_{\mathrm{rx}}`$:
@@ -599,7 +611,6 @@ and are the first candidates for revision during benchmarking:
 - The infiltration of a day is routed in a single drainage cascade, limited by
   $`K_{\mathrm{sat}}`$ at the surface, rather than AquaCrop's compartment-by-compartment
   infiltration with surface storage.
-- No germination delay: the crop emerges on its GDD date even in a dry seedbed.
 - No aeration stress, no temperature stress on biomass ($`K_{s,b}`$), and no
   water-stress effects on the harvest index beyond those acting through biomass.
 - The harvest index builds up linearly (no logistic lag phase); pollination

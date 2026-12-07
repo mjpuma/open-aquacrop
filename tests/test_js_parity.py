@@ -33,6 +33,8 @@ CASES = [
      "theta": [0.38, 0.30, 0.24, 0.20, 0.16, 0.12, 0.10, 0.08, 0.06, 0.05]},
     {"crop": "wheat", "soil": "sandy_loam", "irrigation": "deficit_50", "seed": 5, "rain": -0.6, "temp": 1.0,
      "window": [30, 70], "heat": 2.0, "mulch": 0.0, "co2": 420.0, "init": 0.6, "fw": 0.4},
+    {"crop": "maize", "soil": "sandy_loam", "irrigation": "rainfed", "seed": 21, "rain": 0.0, "temp": 0.0,
+     "window": [0, 45], "heat": 0.0, "mulch": 0.0, "co2": 420.0, "init": 0.1},
 ]
 
 KEYS = ["precip", "eto", "irrigation", "runoff", "deep_percolation", "evaporation", "transpiration",

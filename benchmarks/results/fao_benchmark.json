@@ -189691,7 +189691,7 @@
   "No water-stress adjustment of HI (dHI_pre, a_HI, b_HI) and no cold-stress pollination failure (Tmin_up/Tmin_lo).",
   "Root deepening is linear in GDD; AquaCrop uses the shape factor fshape_r and the maximum root water extraction SxTop/SxBot rather than a fixed 40-30-20-10 pattern.",
   "Infiltration is limited at the surface by Ksat in a single cascade; AquaCrop infiltrates compartment by compartment.",
-  "No germination condition and no aeration (waterlogging) stress.",
+  "No aeration (waterlogging) stress.",
   "Layered soils are replaced by one thickness-weighted uniform soil (harmonic-mean Ksat).",
   "Soil fertility stress scales WP only; AquaCrop also reduces CGC and CCx and adds a canopy decline."
  ],

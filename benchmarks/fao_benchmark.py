@@ -121,6 +121,7 @@ def fao_crop_to_params(d: Mapping[str, Any], name: str, region: str,
         ece_lower=99.0, ece_upper=100.0,  # no salinity in any benchmark case
         cc_evap_late_pct=float(d.get("CCEffectEvapLate", 50.0)),
         # AquaCrop links canopy expansion to flowering only for determinate grain crops
+        sown=int(d.get("PlantMethod", 1)) == 1,
         determinate=int(d.get("CropType", 0)) == 3 and int(d.get("Determinant", 0)) == 1,
     )
 
@@ -288,7 +289,7 @@ COMMON_GAPS = [
     "Root deepening is linear in GDD; AquaCrop uses the shape factor fshape_r and the "
     "maximum root water extraction SxTop/SxBot rather than a fixed 40-30-20-10 pattern.",
     "Infiltration is limited at the surface by Ksat in a single cascade; AquaCrop infiltrates compartment by compartment.",
-    "No germination condition and no aeration (waterlogging) stress.",
+    "No aeration (waterlogging) stress.",
     "Layered soils are replaced by one thickness-weighted uniform soil (harmonic-mean Ksat).",
     "Soil fertility stress scales WP only; AquaCrop also reduces CGC and CCx and adds a "
     "canopy decline.",

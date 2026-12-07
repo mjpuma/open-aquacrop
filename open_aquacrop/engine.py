@@ -57,6 +57,9 @@ MULCH_ALPHA: float = 0.50
 KEX: float = 1.10
 #: Decline factor f_K of the Stage-2 falling-rate evaporation curve.
 EVAP_DECLINE_FK: float = 4.0
+#: Water content of the top Z_min, as a fraction of its TAW, that a sown crop needs to
+#: germinate (AquaCrop TAWGermination = 20 %).
+GERMINATION_TAW_FRACTION: float = 0.20
 #: Reduction of the senescence threshold p_sen during an ongoing senescence episode (AquaCrop Beta).
 SEN_BETA: float = 0.12
 #: Thickness of the soil layer that supplies Stage-1 evaporation (AquaCrop EvapZmin), m.
@@ -136,6 +139,7 @@ class CropParams:
     p_eto_adjust: bool = True  # adjust p thresholds to daily ETo (AquaCrop default), Eq. (12b)
     kc_decline_pct: float = 11.0  # cumulative ageing decline of KcTr,x at maturity, % (AquaCrop v7), Eq. (19a)
     eto_dormancy_mm: float = 50.0  # sum of ETo a dormant (CC0) canopy survives before wilting, Eq. (17c)
+    sown: bool = True  # sown from seed: germination waits for a moist enough seedbed, Eq. (2b)
     determinate: bool = True  # canopy stops expanding at mid-flowering (determinate grain crop), Eq. (16a)
     cc_evap_late_pct: float = 50.0  # effect of a withered canopy on soil evaporation, % (CCEffectEvapLate), Eq. (21a)
 
@@ -876,6 +880,7 @@ class OpenAquaCropEngine:
         gdd_final = gdd_final_canopy(c)  # end of canopy expansion
         cco_adj = c.cc0  # starting point of the (stretched) growth curve
         ccx_adj: Optional[float] = None  # canopy cover the stretched curve reaches at gdd_final
+        germinated = not c.sown  # transplanted crops need no germination
         maturity_day: Optional[int] = None
         w_surf = 0.0  # Stage-1 readily evaporable water store, mm
         evap_z = Z_EVAP_M  # current depth of the Stage-2 evaporating layer, m
@@ -955,6 +960,25 @@ class OpenAquaCropEngine:
                 else:
                     flux = 0.0
             deep_perc = flux
+
+            # 4b. Germination: a sown crop's thermal clock waits for a moist seedbed. Eq. (2b)
+            if crop_active and not germinated:
+                z_germ = min(c.z_root_min, self.z_root_max)
+                w_act = w_fc = w_wp = 0.0
+                for l in range(n):
+                    f = self._overlap(l, 0.0, z_germ)
+                    w_act += theta[l] * f
+                    w_fc += s.theta_fc * f
+                    w_wp += s.theta_pwp * f
+                if w_act < w_wp + (w_fc - w_wp) * GERMINATION_TAW_FRACTION:
+                    gdd = 0.0
+                    emerged = False
+                    cc = 0.0
+                    ccx_act = 0.0
+                    protected = False
+                    zr = self.root_depth(gdd)
+                else:
+                    germinated = True
 
             # 5. Water stress coefficients (post-infiltration root zone) --------------------
             taw, dr = self._root_zone(theta, zr)

@@ -145,7 +145,7 @@ var OAC = (function () {
   "use strict";
   var VERSION = "0.1.0";
   var CO2_REF_PPM = 369.41, MULCH_ALPHA = 0.50, KEX = 1.10, EVAP_DECLINE_FK = 4.0;
-  var SEN_BETA = 0.12;
+  var SEN_BETA = 0.12, GERMINATION_TAW_FRACTION = 0.20;
   var Z_EVAP_MAX_M = 0.30, EVAP_STAGE2_STEPS = 20, EVAP_EXPAND_FRACTION = 0.40;
   var Z_EVAP_M = 0.15, Z_CN_M = 0.30, Z_TOP_SWC_M = 0.10, ROOT_SINK_WEIGHTS = [0.40, 0.30, 0.20, 0.10];
   var CN_LAMBDA = 0.05, RUNOFF_MIN_RAIN_MM = 0.1, COLD_SHAPE = 3.0, CO2_B_STED = 0.000138, CO2_B_FACE = 0.001165, CC_DEAD = 0.001;
@@ -508,6 +508,7 @@ var OAC = (function () {
     var emerged = false, matured = false, canopyDead = false, maturityDay = null;
     var senOn = false, ccTop = 0.0, sumEtoStress = 0.0, ccLate = null, isProtected = false;
     var gddFinal = gddFinalCanopy(c), ccoAdj = c.cc0, ccxAdj = null;
+    var germinated = c.sown === false;
     var etoDormancy = c.eto_dormancy_mm != null ? c.eto_dormancy_mm : 50.0;
     var wSurf = 0.0, prevEtPot = 0.0;
     var evapZ = Z_EVAP_M, stage2Start = this._stage2Start(theta), entireSurface = true, evapLimitOn = false, prevEvap = 0.0;
@@ -570,6 +571,19 @@ var OAC = (function () {
         }
       }
       var deepPerc = flux;
+
+      // 4b. germination: a sown crop's thermal clock waits for a moist seedbed, Eq. (2b)
+      if (cropActive && !germinated) {
+        var zGerm = Math.min(c.z_root_min, this.z_root_max), wAct = 0.0, wFc = 0.0, wWp = 0.0;
+        for (l = 0; l < n; l++) {
+          var fG = this._overlap(l, 0.0, zGerm);
+          wAct += theta[l] * fG; wFc += s.theta_fc * fG; wWp += s.theta_pwp * fG;
+        }
+        if (wAct < wWp + (wFc - wWp) * GERMINATION_TAW_FRACTION) {
+          gdd = 0.0; emerged = false; cc = 0.0; ccxAct = 0.0; isProtected = false;
+          zr = this.rootDepth(gdd);
+        } else germinated = true;
+      }
 
       // 5. stresses
       var rz = this._rootZone(theta, zr), taw = rz[0], dr = rz[1];
