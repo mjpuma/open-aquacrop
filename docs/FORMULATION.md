@@ -103,13 +103,15 @@ Irrigation $`I_t`$ is decided from the start-of-day root-zone depletion $`D_{r}`
 (Eq. 11) and applies only between sowing and maturity:
 
 ```math
-I_t =
-\begin{cases}
-0 & \text{rainfed},\\[2pt]
-D_{r,t}\;\mathbf{1}\!\left[D_{r,t} > \phi\,TAW_t\right] & \text{net requirement (refill to FC; default } \phi = 0.10),\\[2pt]
-\min\!\left(0.5\,ET_{c,\mathrm{pot},t-1},\; D_{r,t}\right) & \text{deficit (50 \%)},
-\end{cases}
-\qquad\qquad (5)
+\text{rainfed:}\qquad I_t = 0
+```
+
+```math
+\text{net requirement (refill to FC):}\qquad I_t = D_{r,t}\ \ \text{if}\ \ D_{r,t} > \phi\,TAW_t,\ \text{otherwise } 0,\qquad \phi = 0.10
+```
+
+```math
+\text{deficit (50\%):}\qquad I_t = \min\left(0.5\,ET_{c,\mathrm{pot},t-1},\ D_{r,t}\right)\qquad\qquad (5)
 ```
 
 where $`ET_{c,\mathrm{pot}} = ET_o\,K_{c,\mathrm{Tr},x}\,CC^{*} + E_{\mathrm{pot}}`$ is the
@@ -133,24 +135,21 @@ $`w_{\mathrm{top}} = \mathrm{clip}\!\big(\sum_l \lambda_l (\theta_l - \theta_{\m
 interpolates the curve number piecewise linearly:
 
 ```math
-CN_t =
-\begin{cases}
-CN_I + (CN_{II} - CN_I)\,\dfrac{w_{\mathrm{top}}}{0.5}, & w_{\mathrm{top}} \le 0.5,\\[8pt]
-CN_{II} + (CN_{III} - CN_{II})\,\dfrac{w_{\mathrm{top}} - 0.5}{0.5}, & w_{\mathrm{top}} > 0.5 .
-\end{cases}
-\qquad\qquad (7)
+CN_t = CN_I + (CN_{II} - CN_I)\,\frac{w_{\mathrm{top}}}{0.5}\qquad \text{for } w_{\mathrm{top}} \le 0.5
+```
+
+```math
+CN_t = CN_{II} + (CN_{III} - CN_{II})\,\frac{w_{\mathrm{top}} - 0.5}{0.5}\qquad \text{for } w_{\mathrm{top}} > 0.5\qquad\qquad (7)
 ```
 
 Runoff from rainfall $`P_t`$ is
 
 ```math
-S_{\mathrm{CN}} = \frac{25400}{CN_t} - 254, \qquad I_a = 0.2\,S_{\mathrm{CN}}, \qquad
-RO^{\mathrm{CN}}_t =
-\begin{cases}
-\dfrac{(P_t - I_a)^2}{P_t - I_a + S_{\mathrm{CN}}}, & P_t > I_a,\\[6pt]
-0, & \text{otherwise.}
-\end{cases}
-\qquad\qquad (8)
+S_{\mathrm{CN}} = \frac{25400}{CN_t} - 254, \qquad I_a = 0.2\,S_{\mathrm{CN}}
+```
+
+```math
+RO^{\mathrm{CN}}_t = \frac{(P_t - I_a)^2}{P_t - I_a + S_{\mathrm{CN}}}\ \ \text{if } P_t > I_a,\ \text{otherwise } 0\qquad\qquad (8)
 ```
 
 Infiltration is limited by the saturated conductivity of the surface,
@@ -279,11 +278,11 @@ before it, whenever $`K_{s,\mathrm{sen}} < 1`$ (early, drought-induced senescenc
 effective decline coefficient is
 
 ```math
-CDC_{\mathrm{eff}} =
-\begin{cases}
-CDC\,(2 - K_{s,\mathrm{sen}}), & GDD_t \ge GDD_{\mathrm{sen}}\quad\text{(stress-accelerated)},\\
-CDC\,(1 - K_{s,\mathrm{sen}}^{8}), & GDD_t < GDD_{\mathrm{sen}}\quad\text{(early senescence)},
-\end{cases}
+CDC_{\mathrm{eff}} = CDC\,(2 - K_{s,\mathrm{sen}})\qquad \text{for } GDD_t \ge GDD_{\mathrm{sen}}\ \ \text{(stress-accelerated)}
+```
+
+```math
+CDC_{\mathrm{eff}} = CDC\,(1 - K_{s,\mathrm{sen}}^{8})\qquad \text{for } GDD_t < GDD_{\mathrm{sen}}\ \ \text{(early senescence)}
 ```
 
 and Steduto et al. (2009, Eq. 5), $`CC = CC_{x,\mathrm{act}}\left[1 - 0.05\left(e^{CDC\,t/CC_{x,\mathrm{act}}} - 1\right)\right]`$,
@@ -347,11 +346,11 @@ fraction $`f_m`$, $`\alpha_m = 0.50`$) and, when the surface was last wetted by
 irrigation rather than rain, by the wetted fraction $`f_w`$:
 
 ```math
-E_{\mathrm{pot},t} = K_{e,x}\,(1 - CC_t^{*})\,ET_{o,t}\,(1 - \alpha_m f_m)\;\cdot\;
-\begin{cases} f_w & \text{if last wetting was irrigation only},\\ 1 & \text{otherwise},\end{cases}
-\qquad K_{e,x} = 1.10 .
-\qquad\qquad (21)
+E_{\mathrm{pot},t} = K_{e,x}\,(1 - CC_t^{*})\,ET_{o,t}\,(1 - \alpha_m f_m)\,\varepsilon_w,\qquad K_{e,x} = 1.10\qquad\qquad (21)
 ```
+
+where $`\varepsilon_w = f_w`$ if the surface was last wetted by irrigation only and
+$`\varepsilon_w = 1`$ otherwise.
 
 Stage 1 (energy-limited) evaporation draws on the readily evaporable water store
 $`W_{\mathrm{surf}}`$, which is refilled by infiltration up to $`REW`$:
