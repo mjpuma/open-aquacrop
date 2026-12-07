@@ -31,6 +31,8 @@ CASES = [
     {"crop": "maize", "soil": "sandy_loam", "irrigation": "rainfed", "seed": 11, "rain": -0.2, "temp": 0.5,
      "window": None, "heat": 0.0, "mulch": 0.0, "co2": 410.0, "init": 0.5,
      "theta": [0.38, 0.30, 0.24, 0.20, 0.16, 0.12, 0.10, 0.08, 0.06, 0.05]},
+    {"crop": "wheat", "soil": "sandy_loam", "irrigation": "deficit_50", "seed": 5, "rain": -0.6, "temp": 1.0,
+     "window": [30, 70], "heat": 2.0, "mulch": 0.0, "co2": 420.0, "init": 0.6, "fw": 0.4},
 ]
 
 KEYS = ["precip", "eto", "irrigation", "runoff", "deep_percolation", "evaporation", "transpiration",
@@ -43,7 +45,8 @@ const out = cases.map(c => {
   const w = OAC.generateSyntheticWeather({seed: c.seed, climate: c.crop, rain_anomaly: c.rain, temp_anomaly: c.temp,
     drought_window: c.window, drought_heat_anomaly: c.heat});
   const e = new OAC.Engine({crop: c.crop, soil: c.soil, co2_ppm: c.co2, initial_rel_wc: c.init,
-    initial_theta: c.theta || null, management: {irrigation: c.irrigation, mulch_cover: c.mulch}});
+    initial_theta: c.theta || null, management: {irrigation: c.irrigation, mulch_cover: c.mulch,
+      wetted_fraction: c.fw == null ? 1.0 : c.fw}});
   return e.simulate(w).daily;
 });
 process.stdout.write(JSON.stringify(out));
@@ -77,7 +80,8 @@ class TestJsPythonParity(unittest.TestCase):
                                            drought_window=tuple(case["window"]) if case["window"] else None,
                                            drought_heat_anomaly=case["heat"])
             eng = OpenAquaCropEngine(case["crop"], case["soil"],
-                                     ManagementOptions(irrigation=case["irrigation"], mulch_cover=case["mulch"]),
+                                     ManagementOptions(irrigation=case["irrigation"], mulch_cover=case["mulch"],
+                                                       wetted_fraction=case.get("fw", 1.0)),
                                      co2_ppm=case["co2"], initial_rel_wc=case["init"],
                                      initial_theta=case.get("theta"))
             py_daily = eng.simulate(w).daily

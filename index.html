@@ -145,6 +145,7 @@ var OAC = (function () {
   "use strict";
   var VERSION = "0.1.0";
   var CO2_REF_PPM = 369.41, MULCH_ALPHA = 0.50, KEX = 1.10, EVAP_DECLINE_FK = 4.0;
+  var Z_EVAP_MAX_M = 0.30, EVAP_STAGE2_STEPS = 20, EVAP_EXPAND_FRACTION = 0.40;
   var Z_EVAP_M = 0.15, Z_CN_M = 0.30, Z_TOP_SWC_M = 0.10, ROOT_SINK_WEIGHTS = [0.40, 0.30, 0.20, 0.10];
   var CN_LAMBDA = 0.05, RUNOFF_MIN_RAIN_MM = 0.1, COLD_SHAPE = 3.0, CO2_B_STED = 0.000138, CO2_B_FACE = 0.001165, CC_DEAD = 0.001;
   var FSC_SCHEMA = "fsc-shock-v1", VALIDATION_STATUS = "alpha-unverified-against-FAO-AquaCrop-v7";
@@ -329,6 +330,26 @@ var OAC = (function () {
   }
   function microAdvectionCC(cc) { return clamp(1.72 * cc - cc * cc + 0.30 * Math.pow(cc, 3), 0.0, 1.0); }
   function drainageTau(ksat) { return clamp(0.0866 * Math.pow(ksat, 0.35), 0.0, 1.0); }
+  function soilEvaporationKr(wRel) {
+    if (wRel <= 0.00001) return 0.0;
+    if (wRel >= 0.99999) return 1.0;
+    return (Math.exp(EVAP_DECLINE_FK * wRel) - 1.0) / (Math.exp(EVAP_DECLINE_FK) - 1.0);
+  }
+  // Eqs. (21)-(21a): potential soil evaporation with the withered-canopy and late-season effects
+  function potentialEvaporation(eto, cc, ccStar, ccx, ccxAct, lateePct, lateSeason, evapLimitOn, cropOn) {
+    var ePot = KEX * (1.0 - ccStar) * eto;
+    if (!cropOn) return ePot;
+    var fLate = lateePct / 100.0;
+    var eMax = KEX * eto * (1.0 - ccxAct * fLate);
+    if (lateSeason && ccx > 1e-7) {
+      var mult = cc > ccx / 2.0 ? (cc > ccx ? 0.0 : (ccx - cc) / (ccx / 2.0)) : 1.0;
+      ePot *= 1.0 - ccx * fLate * mult;
+      var eMin = Math.max(0.0, KEX * (1.0 - 1.72 * ccx + ccx * ccx - 0.30 * Math.pow(ccx, 3)) * eto);
+      ePot = Math.min(Math.max(ePot, eMin), eMax);
+    }
+    if (evapLimitOn) ePot = Math.min(ePot, eMax);
+    return ePot;
+  }
   function curveNumberRunoff(p, cnII, wTop) {
     if (p <= RUNOFF_MIN_RAIN_MM) return 0.0;
     var cn2 = pyRound(cnII);
@@ -386,6 +407,44 @@ var OAC = (function () {
     var a = l * this.dz, b = (l + 1) * this.dz;
     return Math.max(0.0, Math.min(b, zb) - Math.max(a, zt));
   };
+  Engine.prototype._layerWater = function (theta, z) {
+    var w = 0.0, ztot = 0.0;
+    for (var l = 0; l < theta.length; l++) {
+      if (ztot >= z - 1e-9) break;
+      var frac = Math.min(1.0, (z - ztot) / this.dz);
+      w += 1000.0 * theta[l] * frac * this.dz;
+      ztot += frac * this.dz;
+    }
+    return w;
+  };
+  Engine.prototype._extractEvaporation = function (theta, amount, z) {
+    var lost = 0.0, ztot = 0.0, vol = this.dz * 1000.0, thDry = 0.5 * this.soil.theta_pwp;
+    for (var l = 0; l < this.n; l++) {
+      var frac = Math.min(1.0, (z - ztot) / this.dz);
+      var still = amount - lost;
+      var avail = (theta[l] - thDry) * vol * frac;
+      if (avail > 0.0 && still > 0.0) {
+        var take = Math.min(avail, still);
+        theta[l] -= take / vol;
+        lost += take;
+      }
+      ztot += frac * this.dz;
+      if (amount - lost < 1e-6 || ztot >= 0.999999 * z) break;
+    }
+    return lost;
+  };
+  Engine.prototype._evapWRel = function (theta, z, startPct) {
+    var s = this.soil, wSat = 1000.0 * s.theta_sat * z, wFc = 1000.0 * s.theta_fc * z;
+    var wUp = startPct / 100.0 * (wSat - (wFc - s.rew_mm)) + (wFc - s.rew_mm);
+    var wLo = 1000.0 * s.theta_pwp * z / 2.0;
+    return (this._layerWater(theta, z) - wLo) / (wUp - wLo);
+  };
+  Engine.prototype._stage2Start = function (theta) {
+    var s = this.soil, wSat = 1000.0 * s.theta_sat * Z_EVAP_M, wFc = 1000.0 * s.theta_fc * Z_EVAP_M;
+    var x = this._layerWater(theta, Z_EVAP_M) - (wFc - s.rew_mm);
+    if (x <= 1e-7) return 0;
+    return pyRound(100.0 * x / (wSat - (wFc - s.rew_mm)));
+  };
   Engine.prototype.rootDepth = function (gdd) {
     var c = this.crop, z0 = Math.min(c.z_root_min, this.z_root_max);
     if (gdd <= c.gdd_emergence) return z0;
@@ -427,15 +486,15 @@ var OAC = (function () {
     var kcDeclinePct = c.kc_decline_pct != null ? c.kc_decline_pct : 11.0;
     var ksSalt = salinityStressCoefficient(m.ece_dsm, c.ece_lower, c.ece_upper);
     var mulchFactor = 1.0 - MULCH_ALPHA * m.mulch_cover;
-    var nEvap = 0; for (l = 0; l < n; l++) if (l * dz < Z_EVAP_M) nEvap++;
-    nEvap = Math.max(1, nEvap);
     var cnW = cnWetnessWeights(dz, n, Z_CN_M);
 
     var gdd = 0.0, cc = 0.0, ccxAct = 0.0, biomass = 0.0, kPol = 1.0, hi = 0.0;
     var emerged = false, matured = false, canopyDead = false, maturityDay = null;
     var senOn = false, ccTop = 0.0, sumEtoStress = 0.0, ccLate = null, isProtected = false;
     var etoDormancy = c.eto_dormancy_mm != null ? c.eto_dormancy_mm : 50.0;
-    var wSurf = 0.0, lastWetByIrr = false, prevEtPot = 0.0;
+    var wSurf = 0.0, prevEtPot = 0.0;
+    var evapZ = Z_EVAP_M, stage2Start = this._stage2Start(theta), entireSurface = true, evapLimitOn = false, prevEvap = 0.0;
+    var lateePct = c.cc_evap_late_pct != null ? c.cc_evap_late_pct : 50.0;
     var flStart = c.gdd_flowering, flEnd = c.gdd_flowering + c.gdd_flowering_duration;
     var tot = { precip: 0, irrigation: 0, runoff: 0, deep_percolation: 0, evaporation: 0, transpiration: 0, transpiration_pot: 0, eto: 0 };
     var maxErr = 0.0, heatDays = 0, stoSum = 0.0, activeDays = 0;
@@ -539,6 +598,7 @@ var OAC = (function () {
           ccxAct = Math.max(ccxAct, cc);
         } else if (gdd < c.gdd_senescence) {
           // early (water-stress) senescence, Eqs. (17b)-(17c)
+          evapLimitOn = true;
           if (!senOn) { ccTop = cc; senOn = true; }
           var ccSen = earlySenescenceCC(cc, ccTop, c.cdc * (1.0 - Math.pow(ksSen, 8)), dgdd);
           if (ccSen <= c.cc0) {
@@ -551,6 +611,7 @@ var OAC = (function () {
           if (ccLate === null) ccLate = cc;
           var ccNew = Math.min(cc, naturalSenescenceCC(ccLate, c.cdc, c.ccx, gdd - c.gdd_senescence));
           if (stressed) {
+            evapLimitOn = true;
             if (!senOn) { ccTop = cc; senOn = true; }
             ccNew = Math.min(ccNew, earlySenescenceCC(cc, ccTop, c.cdc * (1.0 - Math.pow(ksSen, 8)), dgdd));
           }
@@ -561,25 +622,47 @@ var OAC = (function () {
       if (!cropActive) cc = 0.0;
       var ccStar = microAdvectionCC(cc);
 
-      // 7. soil evaporation
-      if (w.precip > 0.0) lastWetByIrr = false; else if (irr > 0.0) lastWetByIrr = true;
-      if (infl > 0.0) wSurf = Math.min(s.rew_mm, wSurf + infl);
-      var ePot = KEX * (1.0 - ccStar) * w.eto * mulchFactor;
-      if (lastWetByIrr) ePot *= m.wetted_fraction;
-      var e1 = Math.min(ePot, wSurf);
-      wSurf -= e1;
-      var thE = 0.0; for (l = 0; l < nEvap; l++) thE += theta[l]; thE /= nEvap;
-      var wRel = clamp((thE - thetaMin) / (s.theta_fc - thetaMin), 0.0, 1.0);
-      var kr = (Math.exp(EVAP_DECLINE_FK * wRel) - 1.0) / (Math.exp(EVAP_DECLINE_FK) - 1.0);
-      var eReq = e1 + kr * (ePot - e1);
-      var evap = 0.0;
-      for (l = 0; l < nEvap; l++) {
-        if (eReq - evap <= 0.0) break;
-        var availE = Math.max(0.0, (theta[l] - thetaMin) * vol);
-        var takeE = Math.min(availE, eReq - evap);
-        theta[l] -= takeE / vol;
-        evap += takeE;
+      // 7. soil evaporation (AquaCrop Stage 1 / Stage 2), Eqs. (21)-(22b)
+      if (w.precip > 0.0 || (irr > 0.0 && m.irrigation !== "net_requirement")) {
+        wSurf = Math.min(s.rew_mm, Math.max(0.0, w.precip + irr - runoff));
+        stage2Start = null;
+        evapZ = Z_EVAP_M;
       }
+      var cropOn = emerged && cropActive;
+      var ePotTot = potentialEvaporation(w.eto, cc, ccStar, c.ccx, ccxAct, lateePct,
+                                         gdd > c.gdd_senescence, evapLimitOn, cropOn);
+      var ePot = ePotTot * mulchFactor;
+      if (irr > 0.0 && m.wetted_fraction < 1.0) entireSurface = false;
+      if (w.precip > 1.0 || (cropActive && m.irrigation === "net_requirement")) entireSurface = true;
+      if (!entireSurface) {
+        wSurf *= m.wetted_fraction;
+        ePot = Math.min(ePot, Math.max(ePotTot * m.wetted_fraction, prevEvap));
+      }
+      var evap = 0.0;
+      if (ePot > 0.0) {
+        if (wSurf > 0.0) {
+          var want = Math.min(ePot, wSurf);
+          var got = this._extractEvaporation(theta, want, Z_EVAP_M);
+          wSurf -= got;
+          if (Math.abs(want - got) > 1e-4) wSurf = 0.0;
+          evap += got;
+          if (wSurf < 1e-6) { wSurf = 0.0; stage2Start = this._stage2Start(theta); evapZ = Z_EVAP_M; }
+        }
+        if (ePot - evap > 1e-6) {
+          if (stage2Start === null) stage2Start = this._stage2Start(theta);
+          var eRem = ePot - evap;
+          for (var step = 0; step < EVAP_STAGE2_STEPS; step++) {
+            var wRelE = this._evapWRel(theta, evapZ, stage2Start);
+            while (wRelE < EVAP_EXPAND_FRACTION * (Z_EVAP_MAX_M - evapZ) / (Z_EVAP_MAX_M - Z_EVAP_M) &&
+                   evapZ < Z_EVAP_MAX_M - 1e-9) {
+              evapZ = Math.round((evapZ + 0.001) * 1e6) / 1e6;
+              wRelE = this._evapWRel(theta, evapZ, stage2Start);
+            }
+            evap += this._extractEvaporation(theta, soilEvaporationKr(wRelE) * eRem / EVAP_STAGE2_STEPS, evapZ);
+          }
+        }
+      }
+      prevEvap = evap;
 
       // 8. transpiration
       var kcTr = kcTrAdjusted(c.kc_tr_x, kcDeclinePct, ccxAct, gdd, gddFull, c.gdd_maturity, this.co2_ppm);

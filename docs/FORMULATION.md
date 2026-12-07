@@ -33,8 +33,8 @@ where $`\boldsymbol{\theta}_t`$ is the water content of $`L = 10`$ soil compartm
 $`GDD_t`$ cumulative thermal time since sowing, $`CC_t`$ green canopy cover (fraction of
 ground), $`Z_{r,t}`$ effective rooting depth, $`B_t`$ cumulative above-ground dry biomass
 and $`HI_t`$ the harvest index. Auxiliary states are the actual maximum canopy reached
-$`CC_{x,\mathrm{act}}`$, the pollination factor $`K_{\mathrm{pol}}`$, and the Stage-1
-evaporation store $`W_{\mathrm{surf}}`$.
+$`CC_{x,\mathrm{act}}`$, the pollination factor $`K_{\mathrm{pol}}`$, the Stage-1
+evaporation store $`W_{\mathrm{surf}}`$ and the depth of the evaporating layer $`Z_e`$.
 
 Each day is computed in the following order: (i) thermal time and phenology,
 (ii) root depth, (iii) irrigation decision, (iv) runoff and infiltration,
@@ -401,36 +401,66 @@ no compartment is dried below $`\theta_{\mathrm{PWP}}`$ by roots.
 
 ### 8.4 Soil evaporation
 
-Potential soil evaporation is reduced by canopy shading, organic mulch (cover
-fraction $`f_m`$, $`\alpha_m = 0.50`$) and, when the surface was last wetted by
-irrigation rather than rain, by the wetted fraction $`f_w`$:
+Soil evaporation follows AquaCrop's two-stage scheme. While the crop is in the field
+(between emergence and maturity), potential evaporation is reduced by canopy shading:
 
 ```math
-E_{\mathrm{pot},t} = K_{e,x}\,(1 - CC_t^{*})\,ET_{o,t}\,(1 - \alpha_m f_m)\,\varepsilon_w,\qquad K_{e,x} = 1.10\qquad\qquad (21)
+E_{\mathrm{pot},t}^{\mathrm{tot}} = K_{e,x}\,(1 - CC_t^{*})\,ET_{o,t},\qquad K_{e,x} = 1.10\qquad\qquad (21)
 ```
 
-where $`\varepsilon_w = f_w`$ if the surface was last wetted by irrigation only and
-$`\varepsilon_w = 1`$ otherwise.
-
-Stage 1 (energy-limited) evaporation draws on the readily evaporable water store
-$`W_{\mathrm{surf}}`$, which is refilled by infiltration up to $`REW`$:
-$`W_{\mathrm{surf}} \leftarrow \min(REW,\, W_{\mathrm{surf}} + Inf_t)`$,
-$`E_{1,t} = \min(E_{\mathrm{pot},t}, W_{\mathrm{surf}})`$. The remaining demand is met at the
-Stage 2 falling rate:
+A withered canopy still shelters the soil. With $`f_{\mathrm{late}}`$ the crop's
+effect of canopy cover on evaporation in the late season (AquaCrop
+CCEffectEvapLate, 50 % by default), the cap
+$`E_{\max} = K_{e,x}\,ET_{o,t}\,(1 - CC_{x,\mathrm{act}}\,f_{\mathrm{late}})`$ applies on
+every day after water-stress senescence has occurred in the season. After
+$`GDD_{\mathrm{sen}}`$ the late-season reduction applies as well:
 
 ```math
-E_t^{\mathrm{req}} = E_{1,t} + K_r\,(E_{\mathrm{pot},t} - E_{1,t}),
+E_{\mathrm{pot},t}^{\mathrm{tot}} \leftarrow \min\!\Big(E_{\max},\ \max\!\big(E_{\min},\ E_{\mathrm{pot},t}^{\mathrm{tot}}\,(1 - CC_x\,f_{\mathrm{late}}\,M_t)\big)\Big),\qquad M_t = \mathrm{clip}\!\left(\frac{2\,(CC_x - CC_t)}{CC_x},\,0,\,1\right)\qquad\qquad (21a)
+```
+
+with $`E_{\min} = K_{e,x}\,(1 - CC_x^{*})\,ET_{o,t}`$, where $`CC_x^{*}`$ is $`CC_x`$
+corrected for micro-advection (Eq. 18). Organic mulch (cover fraction $`f_m`$,
+$`\alpha_m = 0.50`$) then gives $`E_{\mathrm{pot},t} = (1 - \alpha_m f_m)\,E_{\mathrm{pot},t}^{\mathrm{tot}}`$.
+After an irrigation that wets only a fraction $`f_w < 1`$ of the surface, and until
+rain above 1 mm wets it all again, $`W_{\mathrm{surf}}`$ is multiplied by $`f_w`$ each
+day and
+$`E_{\mathrm{pot},t} \leftarrow \min\!\big(E_{\mathrm{pot},t},\ \max(f_w E_{\mathrm{pot},t}^{\mathrm{tot}},\ E_{t-1})\big)`$  (21b).
+
+**Stage 1.** Rain, or irrigation other than net-requirement irrigation, refills the
+readily evaporable water store,
+$`W_{\mathrm{surf}} = \min(REW,\ P_t + I_t - RO_t)`$, and resets the evaporating layer to
+$`Z_e = 0.15`$ m. Stage 1 extracts $`\min(E_{\mathrm{pot},t}, W_{\mathrm{surf}})`$ from the
+top $`0.15`$ m.
+
+**Stage 2.** When $`W_{\mathrm{surf}}`$ is exhausted, the wetness of the top 0.15 m at
+that moment is stored as
+$`x_2 = \mathrm{round}\big(100\,(W_{0.15} - (W_{0.15}^{FC} - REW)) / (W_{0.15}^{SAT} - (W_{0.15}^{FC} - REW))\big)`$
+(0 if negative), where $`W_z`$ is the water held in the top $`z`$ m and
+$`W_z^{FC}`$, $`W_z^{SAT}`$, $`W_z^{PWP}`$ are its values at field capacity, saturation
+and wilting point. The remaining demand $`E_{\mathrm{rem}} = E_{\mathrm{pot},t} - E_{1,t}`$
+is met in 20 equal sub-steps; in each, the relative water content of the
+evaporating layer is
+
+```math
+W_{\mathrm{rel}} = \frac{W_{Z_e} - W_{Z_e}^{PWP}/2}{W_{\mathrm{up}} - W_{Z_e}^{PWP}/2},
 \qquad
-K_r = \frac{e^{f_K W_{\mathrm{rel}}} - 1}{e^{f_K} - 1},
-\qquad
-W_{\mathrm{rel}} = \mathrm{clip}\!\left(\frac{\bar\theta_{e} - 0.5\,\theta_{\mathrm{PWP}}}{\theta_{\mathrm{FC}} - 0.5\,\theta_{\mathrm{PWP}}},\,0,\,1\right),
+W_{\mathrm{up}} = \frac{x_2}{100}\big(W_{Z_e}^{SAT} - (W_{Z_e}^{FC} - REW)\big) + W_{Z_e}^{FC} - REW,
 \qquad\qquad (22)
 ```
 
-with $`f_K = 4`$ and $`\bar\theta_e`$ the mean water content of the compartments that
-intersect the top $`0.15`$ m. Evaporation is extracted top-down from those
-compartments, never below air-dry $`0.5\,\theta_{\mathrm{PWP}}`$; $`E_t`$ is the amount
-actually extracted.
+the layer deepens in 1 mm steps, up to $`0.30`$ m, while
+$`W_{\mathrm{rel}} < 0.4\,(0.30 - Z_e)/(0.30 - 0.15)`$ (22a), and
+$`K_r\,E_{\mathrm{rem}}/20`$ is extracted with
+
+```math
+K_r = \frac{e^{f_K W_{\mathrm{rel}}} - 1}{e^{f_K} - 1}\quad (0 \text{ for } W_{\mathrm{rel}} \le 10^{-5},\ 1 \text{ for } W_{\mathrm{rel}} \ge 0.99999),\qquad f_K = 4 .\qquad\qquad (22b)
+```
+
+Water is extracted top-down from the compartments in the evaporating layer (a
+compartment cut by its lower boundary contributes the same fraction of its water),
+never below air-dry $`0.5\,\theta_{\mathrm{PWP}}`$; $`E_t`$ is the amount actually
+extracted.
 
 ## 9. Biomass, yield formation and harvest index
 
@@ -536,10 +566,6 @@ and are the first candidates for revision during benchmarking:
 - The infiltration of a day is routed in a single drainage cascade, limited by
   $`K_{\mathrm{sat}}`$ at the surface, rather than AquaCrop's compartment-by-compartment
   infiltration with surface storage.
-- Soil evaporation uses a fixed evaporating layer and does not include
-  AquaCrop's late-season adjustment of $`K_{ex}`$ for the sheltering effect of a
-  dying canopy, so evaporation and the water content of the top 0.3 m drift late
-  in the season.
 - No germination delay: the crop emerges on its GDD date even in a dry seedbed.
 - No aeration stress, no temperature stress on biomass ($`K_{s,b}`$), and no
   water-stress effects on the harvest index beyond those acting through biomass.

@@ -119,6 +119,7 @@ def fao_crop_to_params(d: Mapping[str, Any], name: str, region: str,
         t_heat_crit=float(d["Tmax_up"]) if heat else 99.0,
         t_heat_lethal=float(d["Tmax_lo"]) if heat else 100.0,
         ece_lower=99.0, ece_upper=100.0,  # no salinity in any benchmark case
+        cc_evap_late_pct=float(d.get("CCEffectEvapLate", 50.0)),
     )
 
 
@@ -284,9 +285,6 @@ COMMON_GAPS = [
     "pollination failure (Tmin_up/Tmin_lo).",
     "Root deepening is linear in GDD; AquaCrop uses the shape factor fshape_r and the "
     "maximum root water extraction SxTop/SxBot rather than a fixed 40-30-20-10 pattern.",
-    "Soil evaporation uses a fixed 0.15 m evaporating layer; AquaCrop expands the "
-    "evaporating layer between 0.15 and 0.30 m in Stage 2 and applies a late-season "
-    "canopy-shading adjustment.",
     "Infiltration is limited at the surface by Ksat in a single cascade; AquaCrop infiltrates compartment by compartment.",
     "No germination condition and no aeration (waterlogging) stress.",
     "Layered soils are replaced by one thickness-weighted uniform soil (harmonic-mean Ksat).",
@@ -538,6 +536,7 @@ def ottawa_crop_from_cro(path: str) -> Tuple[Dict[str, Any], CropParams]:
         "GDD_up": g("Minimum growing degrees required for full crop transpiration"),
         "Tmax_up": g("Maximum air temperature above which pollination starts to fail"),
         "Tmax_lo": 45.0, "PolHeatStress": 0, "TrColdStress": 1,
+        "CCEffectEvapLate": g("Effect of canopy cover in reducing soil evaporation in late season"),
     }
     crop = fao_crop_to_params(d, "alfalfa_ottawa", "Ottawa (AquaCrop v7.3 test case)", "C3")
     return d, crop

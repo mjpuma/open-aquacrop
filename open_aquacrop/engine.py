@@ -57,8 +57,14 @@ MULCH_ALPHA: float = 0.50
 KEX: float = 1.10
 #: Decline factor f_K of the Stage-2 falling-rate evaporation curve.
 EVAP_DECLINE_FK: float = 4.0
-#: Thickness of the evaporating surface soil layer, m.
+#: Thickness of the soil layer that supplies Stage-1 evaporation (AquaCrop EvapZmin), m.
 Z_EVAP_M: float = 0.15
+#: Maximum depth of the Stage-2 evaporating layer (AquaCrop EvapZmax), m.
+Z_EVAP_MAX_M: float = 0.30
+#: Sub-steps of the Stage-2 evaporation within a day (AquaCrop NrOfStepsInDay).
+EVAP_STAGE2_STEPS: int = 20
+#: Relative water content below which the Stage-2 evaporating layer expands (FractionWtoExpandZ).
+EVAP_EXPAND_FRACTION: float = 0.40
 #: Thickness of the top soil whose depletion is used for stress when it is relatively
 #: wetter than the whole root zone (AquaCrop default ThicknessTopSWC = 10 cm), m.
 Z_TOP_SWC_M: float = 0.10
@@ -128,6 +134,7 @@ class CropParams:
     p_eto_adjust: bool = True  # adjust p thresholds to daily ETo (AquaCrop default), Eq. (12b)
     kc_decline_pct: float = 11.0  # cumulative ageing decline of KcTr,x at maturity, % (AquaCrop v7), Eq. (19a)
     eto_dormancy_mm: float = 50.0  # sum of ETo a dormant (CC0) canopy survives before wilting, Eq. (17c)
+    cc_evap_late_pct: float = 50.0  # effect of a withered canopy on soil evaporation, % (CCEffectEvapLate), Eq. (21a)
 
 
 @dataclass(frozen=True)
@@ -545,7 +552,7 @@ def heat_pollination_coefficient(tmax: float, t_crit: float, t_lethal: float) ->
 
 
 def co2_wp_factor(co2_ppm: float, sink_strength: float) -> float:
-    """CO2 adjustment of WP* relative to 369.41 ppm (Vanuytrecht et al., 2012). Eq. (24)."""
+    """CO2 adjustment of WP* relative to 369.41 ppm (Vanuytrecht et al., 2012). Eq. (22b)."""
     w = _clamp(1.0 - (550.0 - co2_ppm) / (550.0 - CO2_REF_PPM), 0.0, 1.0)
     b = (1.0 - w) * CO2_B_STED + w * (sink_strength * CO2_B_STED + (1.0 - sink_strength) * CO2_B_FACE)
     return (co2_ppm / CO2_REF_PPM) / (1.0 + (co2_ppm - CO2_REF_PPM) * b)
@@ -559,6 +566,43 @@ def micro_advection_cc(cc: float) -> float:
 def drainage_tau(ksat_mm_day: float) -> float:
     """Drainage characteristic tau = 0.0866 Ksat^0.35 (Raes et al., 2009, Eq. 3.15)."""
     return _clamp(0.0866 * ksat_mm_day ** 0.35, 0.0, 1.0)
+
+
+def soil_evaporation_kr(w_rel: float) -> float:
+    """Stage-2 evaporation reduction coefficient Kr = (exp(f_K W_rel) - 1)/(exp(f_K) - 1). Eq. (22b)."""
+    if w_rel <= 0.00001:
+        return 0.0
+    if w_rel >= 0.99999:
+        return 1.0
+    return (math.exp(EVAP_DECLINE_FK * w_rel) - 1.0) / (math.exp(EVAP_DECLINE_FK) - 1.0)
+
+
+def potential_evaporation(eto: float, cc: float, cc_star: float, ccx: float, ccx_act: float,
+                          cc_evap_late_pct: float, late_season: bool, evap_limit_on: bool,
+                          crop_on: bool) -> float:
+    """AquaCrop potential soil evaporation before mulch and wetted-surface effects. Eqs. (21)-(21a).
+
+    E_pot = Kex (1 - CC*) ETo. While the crop is in the field, a withered canopy still shades the
+    soil: E_pot is capped at Kex ETo (1 - CCx,withered f_late) once water-stress senescence has
+    occurred, and in the late season it is reduced by CCx f_late M, M rising from 0 at CC = CCx to 1
+    at CC = CCx/2, and kept between Kex (1 - CCx*) ETo and that cap.
+    """
+    e_pot = KEX * (1.0 - cc_star) * eto
+    if not crop_on:
+        return e_pot
+    f_late = cc_evap_late_pct / 100.0
+    e_max = KEX * eto * (1.0 - ccx_act * f_late)
+    if late_season and ccx > 1e-7:
+        if cc > ccx / 2.0:
+            mult = 0.0 if cc > ccx else (ccx - cc) / (ccx / 2.0)
+        else:
+            mult = 1.0
+        e_pot *= 1.0 - ccx * f_late * mult
+        e_min = max(0.0, KEX * (1.0 - 1.72 * ccx + ccx * ccx - 0.30 * ccx ** 3) * eto)
+        e_pot = min(max(e_pot, e_min), e_max)
+    if evap_limit_on:
+        e_pot = min(e_pot, e_max)
+    return e_pot
 
 
 def curve_number_runoff(precip: float, cn_ii: float, w_rel_top: float) -> float:
@@ -682,6 +726,53 @@ class OpenAquaCropEngine:
         b = (l + 1) * self.dz
         return max(0.0, min(b, z_bot) - max(a, z_top))
 
+    def _layer_water(self, theta: Sequence[float], z: float) -> float:
+        """Water (mm) held in the top ``z`` m of the profile."""
+        w, ztot = 0.0, 0.0
+        for th in theta:
+            if ztot >= z - 1e-9:
+                break
+            frac = min(1.0, (z - ztot) / self.dz)
+            w += 1000.0 * th * frac * self.dz
+            ztot += frac * self.dz
+        return w
+
+    def _extract_evaporation(self, theta: List[float], amount: float, z: float) -> float:
+        """Remove up to ``amount`` mm from the top ``z`` m, top down, down to air-dry (0.5 PWP)."""
+        lost, ztot, vol = 0.0, 0.0, self.dz * 1000.0
+        theta_dry = 0.5 * self.soil.theta_pwp
+        for l in range(self.n):
+            frac = min(1.0, (z - ztot) / self.dz)
+            still = amount - lost
+            avail = (theta[l] - theta_dry) * vol * frac
+            if avail > 0.0 and still > 0.0:
+                take = min(avail, still)
+                theta[l] -= take / vol
+                lost += take
+            ztot += frac * self.dz
+            if amount - lost < 1e-6 or ztot >= 0.999999 * z:
+                break
+        return lost
+
+    def _evap_w_rel(self, theta: Sequence[float], z: float, start_pct: int) -> float:
+        """Relative water content of the evaporating layer between air-dry and its upper limit."""
+        s = self.soil
+        w_sat = 1000.0 * s.theta_sat * z
+        w_fc = 1000.0 * s.theta_fc * z
+        w_up = start_pct / 100.0 * (w_sat - (w_fc - s.rew_mm)) + (w_fc - s.rew_mm)
+        w_lo = 1000.0 * s.theta_pwp * z / 2.0
+        return (self._layer_water(theta, z) - w_lo) / (w_up - w_lo)
+
+    def _stage2_start(self, theta: Sequence[float]) -> int:
+        """Relative wetness (%) of the top 0.15 m when Stage 2 starts (AquaCrop EvapStartStg2)."""
+        s = self.soil
+        w_sat = 1000.0 * s.theta_sat * Z_EVAP_M
+        w_fc = 1000.0 * s.theta_fc * Z_EVAP_M
+        x = self._layer_water(theta, Z_EVAP_M) - (w_fc - s.rew_mm)
+        if x <= 1e-7:
+            return 0
+        return int(round(100.0 * x / (w_sat - (w_fc - s.rew_mm))))
+
     def root_depth(self, gdd: float) -> float:
         """Linear root deepening between emergence and max-root GDD. Eq. (3)."""
         c = self.crop
@@ -738,7 +829,6 @@ class OpenAquaCropEngine:
         f_fert = 1.0 - m.fertility_stress
         ks_salt = salinity_stress_coefficient(m.ece_dsm, c.ece_lower, c.ece_upper)
         mulch_factor = 1.0 - MULCH_ALPHA * m.mulch_cover
-        n_evap = max(1, sum(1 for l in range(n) if l * dz < Z_EVAP_M))
         cn_weights = cn_wetness_weights(dz, n, Z_CN_M)
 
         gdd = 0.0
@@ -757,7 +847,11 @@ class OpenAquaCropEngine:
         cc_late: Optional[float] = None  # canopy cover when late-season senescence starts
         maturity_day: Optional[int] = None
         w_surf = 0.0  # Stage-1 readily evaporable water store, mm
-        last_wet_by_irrigation = False
+        evap_z = Z_EVAP_M  # current depth of the Stage-2 evaporating layer, m
+        stage2_start = self._stage2_start(theta)  # wetness (%) of the top 0.15 m at the start of Stage 2
+        entire_surface = True  # whole soil surface wet (False after a partial-wetting irrigation)
+        evap_limit_on = False  # water-stress senescence has occurred: withered canopy limits E_pot
+        prev_evap = 0.0
         prev_et_pot = 0.0
         fl_start = c.gdd_flowering
         fl_end = c.gdd_flowering + c.gdd_flowering_duration
@@ -878,6 +972,7 @@ class OpenAquaCropEngine:
                     ccx_act = max(ccx_act, cc)
                 elif gdd < c.gdd_senescence:
                     # early (water-stress) senescence, Eqs. (17b)-(17c)
+                    evap_limit_on = True
                     if not sen_on:
                         cc_top = cc
                         sen_on = True
@@ -892,6 +987,7 @@ class OpenAquaCropEngine:
                         cc_late = cc
                     cc_new = min(cc, natural_senescence_cc(cc_late, c.cdc, c.ccx, gdd - c.gdd_senescence))
                     if stressed:
+                        evap_limit_on = True
                         if not sen_on:
                             cc_top = cc
                             sen_on = True
@@ -904,30 +1000,48 @@ class OpenAquaCropEngine:
                 cc = 0.0
             cc_star = micro_advection_cc(cc)
 
-            # 7. Soil evaporation (Stage 1 / Stage 2) ---------------------------------------
-            if w.precip > 0.0:
-                last_wet_by_irrigation = False
-            elif irr > 0.0:
-                last_wet_by_irrigation = True
-            if infl > 0.0:
-                w_surf = min(s.rew_mm, w_surf + infl)
-            e_pot = KEX * (1.0 - cc_star) * w.eto * mulch_factor
-            if last_wet_by_irrigation:
-                e_pot *= m.wetted_fraction
-            e1 = min(e_pot, w_surf)
-            w_surf -= e1
-            th_e = sum(theta[:n_evap]) / n_evap
-            w_rel = _clamp((th_e - theta_min) / (s.theta_fc - theta_min), 0.0, 1.0)
-            kr = (math.exp(EVAP_DECLINE_FK * w_rel) - 1.0) / (math.exp(EVAP_DECLINE_FK) - 1.0)
-            e_req = e1 + kr * (e_pot - e1)
+            # 7. Soil evaporation (AquaCrop Stage 1 / Stage 2), Eqs. (21)-(22b) -------------
+            if w.precip > 0.0 or (irr > 0.0 and m.irrigation != "net_requirement"):
+                w_surf = min(s.rew_mm, max(0.0, w.precip + irr - runoff))
+                stage2_start = None
+                evap_z = Z_EVAP_M
+            crop_on = emerged and crop_active
+            e_pot_tot = potential_evaporation(w.eto, cc, cc_star, c.ccx, ccx_act, c.cc_evap_late_pct,
+                                              gdd > c.gdd_senescence, evap_limit_on, crop_on)
+            e_pot = e_pot_tot * mulch_factor
+            if irr > 0.0 and m.wetted_fraction < 1.0:
+                entire_surface = False
+            if w.precip > 1.0 or (crop_active and m.irrigation == "net_requirement"):
+                entire_surface = True
+            if not entire_surface:
+                w_surf *= m.wetted_fraction
+                e_pot = min(e_pot, max(e_pot_tot * m.wetted_fraction, prev_evap))
             evap = 0.0
-            for l in range(n_evap):
-                if e_req - evap <= 0.0:
-                    break
-                avail = max(0.0, (theta[l] - theta_min) * vol)
-                take = min(avail, e_req - evap)
-                theta[l] -= take / vol
-                evap += take
+            if e_pot > 0.0:
+                if w_surf > 0.0:  # Stage 1: readily evaporable water from the top 0.15 m
+                    want = min(e_pot, w_surf)
+                    got = self._extract_evaporation(theta, want, Z_EVAP_M)
+                    w_surf -= got
+                    if abs(want - got) > 1e-4:
+                        w_surf = 0.0
+                    evap += got
+                    if w_surf < 1e-6:
+                        w_surf = 0.0
+                        stage2_start = self._stage2_start(theta)
+                        evap_z = Z_EVAP_M
+                if e_pot - evap > 1e-6:  # Stage 2: falling rate from an expanding layer
+                    if stage2_start is None:
+                        stage2_start = self._stage2_start(theta)
+                    e_rem = e_pot - evap
+                    for _ in range(EVAP_STAGE2_STEPS):
+                        w_rel = self._evap_w_rel(theta, evap_z, stage2_start)
+                        while (w_rel < EVAP_EXPAND_FRACTION * (Z_EVAP_MAX_M - evap_z) / (Z_EVAP_MAX_M - Z_EVAP_M)
+                               and evap_z < Z_EVAP_MAX_M - 1e-9):
+                            evap_z = round(evap_z + 0.001, 6)
+                            w_rel = self._evap_w_rel(theta, evap_z, stage2_start)
+                        kr = soil_evaporation_kr(w_rel)
+                        evap += self._extract_evaporation(theta, kr * e_rem / EVAP_STAGE2_STEPS, evap_z)
+            prev_evap = evap
 
             # 8. Crop transpiration with 40-30-20-10 root extraction ------------------------
             kc_tr = kc_tr_adjusted(c.kc_tr_x, c.kc_decline_pct, ccx_act, gdd, gdd_full, c.gdd_maturity,
@@ -1115,6 +1229,7 @@ __all__ = [
     "growing_degree_days", "water_stress_coefficient", "adjust_p_to_eto",
     "natural_senescence_cc", "early_senescence_cc", "kc_tr_adjusted", "gdd_to_full_canopy", "cold_stress_coefficient",
     "salinity_stress_coefficient", "heat_pollination_coefficient", "co2_wp_factor",
-    "micro_advection_cc", "drainage_tau", "curve_number_runoff", "cn_wetness_weights",
+    "micro_advection_cc", "drainage_tau", "curve_number_runoff", "cn_wetness_weights", "soil_evaporation_kr",
+    "potential_evaporation",
     "SimulationResult", "OpenAquaCropEngine",
 ]
