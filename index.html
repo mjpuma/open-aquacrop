@@ -145,8 +145,11 @@ var OAC = (function () {
   "use strict";
   var VERSION = "0.1.0";
   var CO2_REF_PPM = 369.41, MULCH_ALPHA = 0.50, KEX = 1.10, EVAP_DECLINE_FK = 4.0;
-  var Z_EVAP_M = 0.15, Z_CN_M = 0.30, ROOT_SINK_WEIGHTS = [0.40, 0.30, 0.20, 0.10];
-  var CN_LAMBDA = 0.20, COLD_SHAPE = 3.0, CO2_B_STED = 0.000138, CO2_B_FACE = 0.001165, CC_DEAD = 0.001;
+  var SEN_BETA = 0.12, GERMINATION_TAW_FRACTION = 0.20;
+  var ROOT_ZINI_FRACTION = 0.70, ROOT_KS_SHAPE = -6.0, HI_FINAL_CC_PCT = 5.0;
+  var Z_EVAP_MAX_M = 0.30, EVAP_STAGE2_STEPS = 20, EVAP_EXPAND_FRACTION = 0.40;
+  var Z_EVAP_M = 0.15, Z_CN_M = 0.30, Z_TOP_SWC_M = 0.10;
+  var CN_LAMBDA = 0.05, RUNOFF_MIN_RAIN_MM = 0.1, COLD_SHAPE = 3.0, CO2_B_STED = 0.000138, CO2_B_FACE = 0.001165, CC_DEAD = 0.001;
   var FSC_SCHEMA = "fsc-shock-v1", VALIDATION_STATUS = "alpha-unverified-against-FAO-AquaCrop-v7";
 
   function crop(o) { return o; }
@@ -262,6 +265,151 @@ var OAC = (function () {
     if (Math.abs(f) < 1e-9) return 1.0 - s;
     return clamp(1.0 - (Math.exp(s * f) - 1.0) / (Math.exp(f) - 1.0), 0.0, 1.0);
   }
+  // Eq. (17a): late-season canopy decline (AquaCrop v7)
+  // Eq. (15): canopy cover t GDD along the growth curve that leaves CCo
+  function ccAtGdd(t, cco, cgc, ccx) {
+    var cc = cco * Math.exp(cgc * t);
+    if (cc > ccx / 2.0) cc = ccx - 0.25 * (ccx / cco) * ccx * Math.exp(-cgc * t);
+    return cc;
+  }
+  function gddOnCurve(cc, cco, ccx, cgc) {
+    if (cc <= ccx / 2.0) return Math.log(cc / cco) / cgc;
+    return Math.log(0.25 * ccx * ccx / cco / (ccx - cc)) / cgc;
+  }
+  // Eq. (16a): end of canopy expansion (mid-flowering for determinate grain crops)
+  function gddFinalCanopy(c) {
+    if (c.determinate !== false) return Math.min(c.gdd_senescence, c.gdd_flowering + pyRound(c.gdd_flowering_duration / 2.0));
+    return c.gdd_senescence;
+  }
+  // Eq. (27): AquaCrop HI build-up curve (HIGC, switch to linear, linear slope)
+  function hiBuildupParameters(hiMaxPct, gddYf) {
+    var hiO = 1.0, hiMax = hiMaxPct, dhidt = hiMax / gddYf;
+    if (hiMax <= hiO) return [dhidt, 0.0, 0, 0.0];
+    var t = hiMax / dhidt, higc = 0.002;
+    var hiVar = hiO * hiMax / (hiO + (hiMax - hiO) * Math.exp(-higc * t));
+    while (hiVar <= 0.98 * hiMax) {
+      higc += 0.001;
+      hiVar = hiO * hiMax / (hiO + (hiMax - hiO) * Math.exp(-higc * t));
+    }
+    if (hiVar >= hiMax) higc -= 0.001;
+    var tMax = pyRound(hiMax / dhidt), ti = 0, hiM1 = hiO, tSwitch = 0, hiI;
+    if (tMax > 0) {
+      while (true) {
+        ti += 1;
+        hiI = hiO * hiMax / (hiO + (hiMax - hiO) * Math.exp(-higc * ti));
+        var hiFin = hiI + (tMax - ti) * (hiI - hiM1);
+        hiM1 = hiI;
+        if (hiFin > hiMax || ti >= tMax) break;
+      }
+      tSwitch = ti - 1;
+    }
+    hiI = tSwitch > 0 ? hiO * hiMax / (hiO + (hiMax - hiO) * Math.exp(-higc * tSwitch)) : 0.0;
+    var higcLin = tMax > tSwitch ? (hiMax - hiI) / (tMax - tSwitch) : 0.0;
+    return [dhidt, higc, tSwitch, higcLin];
+  }
+  // Eq. (20a): Smax at the top and bottom of the root zone from the quarter values
+  function smaxTopBottom(sxTopQ, sxBotQ) {
+    var v1 = sxTopQ, v2 = sxBotQ;
+    if (Math.abs(v1 - v2) < 1e-6) return [v1, v2];
+    if (sxTopQ < sxBotQ) { v1 = sxBotQ; v2 = sxTopQ; }
+    var x = 3.0 * v2 / (v1 - v2), v11, v22;
+    if (x < 0.5) { v11 = (4.0 / 3.5) * v1; v22 = 0.0; }
+    else { v11 = (x + 3.5) * v1 / (x + 3.0); v22 = (x - 0.5) * v2 / x; }
+    return sxTopQ > sxBotQ ? [v11, v22] : [v22, v11];
+  }
+  function ksLinear(dRel, pUp) {
+    if (1.0 - pUp < 0.0001) pUp = 1.0 - 0.0001;
+    var x = (dRel - pUp) / (1.0 - pUp);
+    if (x <= 1.2e-7) return 1.0;
+    if (x >= 1.0) return 0.0;
+    return clamp(1.0 - (Math.exp(0.01 * x) - 1.0) / (Math.exp(0.01) - 1.0), 0.0, 1.0);
+  }
+  // Eq. (27d): HI multiplier for water stress before flowering
+  function hiMultiplierBeforeFlowering(ratioBm, inc) {
+    if (inc <= 0.0) return 1.0;
+    var rng = Math.min(1.0, (Math.log(inc) / 0.0562) / 100.0);
+    var rIni = 1.0 - rng, rEnd = 1.0, rMax = rIni + (2.0 / 3.0) * (rEnd - rIni), x;
+    if (ratioBm <= rIni || ratioBm > rEnd) return 1.0;
+    if (ratioBm <= rMax) x = 1.5 - (ratioBm - rIni) / (rMax - rIni);
+    else x = 0.5 + (ratioBm - rMax) / (rEnd - rMax);
+    return 1.0 + (1.0 + Math.sin(Math.PI * x)) * (inc / 200.0);
+  }
+  // Eq. (27g): combined leaf-growth and stomatal HI effects after flowering
+  function hiMultiplierAfterFlowering(at1, at2, tmax1, tmax2, aOn, bOn) {
+    if (tmax2 <= 0.0 && tmax1 <= 0.0) return 1.0;
+    if (tmax2 <= 0.0) return at1;
+    if (tmax1 <= 0.0) return at2;
+    if (!bOn) return at1;
+    if (!aOn) return at2;
+    if (tmax1 <= tmax2) return at2 * ((tmax1 * at1 + (tmax2 - tmax1)) / tmax2);
+    return at1 * ((tmax2 * at2 + (tmax1 - tmax2)) / tmax1);
+  }
+  function harvestIndexDay(t, hiMaxPct, higc, tSwitch, higcLin, tuber) {
+    var hiO = 1.0, hiMax = hiMaxPct, hi, lag;
+    if (t <= 0.0) return [0.0, 0.0];
+    if (t < tSwitch) {
+      lag = pyRound(100.0 * t / tSwitch) / 100.0;
+      hi = hiO * hiMax / (hiO + (hiMax - hiO) * Math.exp(-higc * t));
+    } else {
+      lag = 1.0;
+      if (tuber) {
+        hi = hiO * hiMax / (hiO + (hiMax - hiO) * Math.exp(-higc * t));
+        if (hi >= 0.9799 * hiMax) hi = hiMax;
+      } else {
+        hi = hiO * hiMax / (hiO + (hiMax - hiO) * Math.exp(-higc * tSwitch));
+        hi += higcLin * (t - tSwitch);
+      }
+    }
+    hi = Math.min(hi, hiMax);
+    if (hi <= hiO + 0.4) hi = 0.0;
+    if (hiMax - hi < 0.4) hi = hiMax;
+    return [hi, lag];
+  }
+  function naturalSenescenceCC(ccStart, cdc, ccx, gddSinceSen) {
+    var k = 3.33 * cdc / (ccx + 2.29);
+    return Math.max(0.0, ccStart * (1.0 - 0.05 * (Math.exp(k * gddSinceSen) - 1.0)));
+  }
+
+  // Eq. (17b): one step of water-stress (early) senescence from the episode's onset CC
+  function earlySenescenceCC(ccPrev, ccTop, cdcAdj, dgdd) {
+    if (cdcAdj <= 0.0) return ccPrev;
+    if (ccTop < 0.001) return 0.0;
+    var k = 3.33 * cdcAdj / (ccTop + 2.29);
+    var frac = clamp(ccPrev / ccTop, 0.0, 1.0);
+    var t = Math.log(1.0 + (1.0 - frac) / 0.05) / k;
+    return Math.max(0.0, ccTop * (1.0 - 0.05 * (Math.exp(k * (t + dgdd)) - 1.0)));
+  }
+
+  // Eq. (19a): KcTr,x after ageing and CO2 effects (AquaCrop v7)
+  function kcTrAdjusted(kcTrX, kcDeclinePct, ccxAct, gdd, gddFull, gddMat, co2) {
+    var kc = kcTrX;
+    if (gdd > gddFull && gddMat > gddFull) {
+      var tRel = Math.min(1.0, (gdd - gddFull) / (gddMat - gddFull));
+      kc -= (Math.exp(tRel) - 1.0) / (Math.E - 1.0) * (kcDeclinePct / 100.0) * ccxAct;
+    }
+    if (co2 > CO2_REF_PPM) kc *= 1.0 - 0.05 * (co2 - CO2_REF_PPM) / (550.0 - CO2_REF_PPM);
+    return Math.max(0.0, kc);
+  }
+
+  // thermal time from sowing until CC reaches 0.98 CCx without stress
+  function gddToFullCanopy(c) {
+    if (c.cgc <= 0.0 || c.cc0 <= 0.0 || c.cc0 >= c.ccx) return c.gdd_emergence;
+    var g = c.gdd_emergence + pyRound(Math.log((0.25 * c.ccx * c.ccx / c.cc0) / (0.02 * c.ccx)) / c.cgc);
+    return Math.min(g, c.gdd_maturity);
+  }
+
+  // Python's round(): halves go to the even neighbour
+  function pyRound(x) {
+    var r = Math.round(x);
+    if (Math.abs(x % 1) === 0.5 && r % 2 !== 0) r -= 1;
+    return r;
+  }
+
+  // Eq. (12b): depletion threshold adjusted to daily ETo (FAO-56 / AquaCrop)
+  function adjustPToEto(p, eto) {
+    return clamp(p + 0.04 * (5.0 - eto) * Math.log10(10.0 - 9.0 * p), 0.0, 1.0);
+  }
+
   function coldStressCoefficient(gddDay, up) {
     if (up <= 0.0) return 1.0;
     return waterStressCoefficient(1.0 - gddDay / up, 0.0, 1.0, COLD_SHAPE);
@@ -283,19 +431,52 @@ var OAC = (function () {
   }
   function microAdvectionCC(cc) { return clamp(1.72 * cc - cc * cc + 0.30 * Math.pow(cc, 3), 0.0, 1.0); }
   function drainageTau(ksat) { return clamp(0.0866 * Math.pow(ksat, 0.35), 0.0, 1.0); }
-  function curveNumberRunoff(p, cn2, wTop) {
-    if (p <= 0.0) return 0.0;
-    var cn1 = cn2 / (2.281 - 0.01281 * cn2), cn3 = cn2 / (0.427 + 0.00573 * cn2);
+  function soilEvaporationKr(wRel) {
+    if (wRel <= 0.00001) return 0.0;
+    if (wRel >= 0.99999) return 1.0;
+    return (Math.exp(EVAP_DECLINE_FK * wRel) - 1.0) / (Math.exp(EVAP_DECLINE_FK) - 1.0);
+  }
+  // Eqs. (21)-(21a): potential soil evaporation with the withered-canopy and late-season effects
+  function potentialEvaporation(eto, cc, ccStar, ccx, ccxAct, lateePct, lateSeason, evapLimitOn, cropOn) {
+    var ePot = KEX * (1.0 - ccStar) * eto;
+    if (!cropOn) return ePot;
+    var fLate = lateePct / 100.0;
+    var eMax = KEX * eto * (1.0 - ccxAct * fLate);
+    if (lateSeason && ccx > 1e-7) {
+      var mult = cc > ccx / 2.0 ? (cc > ccx ? 0.0 : (ccx - cc) / (ccx / 2.0)) : 1.0;
+      ePot *= 1.0 - ccx * fLate * mult;
+      var eMin = Math.max(0.0, KEX * (1.0 - 1.72 * ccx + ccx * ccx - 0.30 * Math.pow(ccx, 3)) * eto);
+      ePot = Math.min(Math.max(ePot, eMin), eMax);
+    }
+    if (evapLimitOn) ePot = Math.min(ePot, eMax);
+    return ePot;
+  }
+  function curveNumberRunoff(p, cnII, wTop) {
+    if (p <= RUNOFF_MIN_RAIN_MM) return 0.0;
+    var cn2 = pyRound(cnII);
+    var cn1 = Math.min(100, Math.max(1, pyRound(0.507 * cn2 - 0.00374 * cn2 * cn2 + 0.0000867 * cn2 * cn2 * cn2)));
+    var cn3 = Math.min(100, Math.max(1, pyRound(2.33 * cn2 - 0.0209 * cn2 * cn2 + 0.000076 * cn2 * cn2 * cn2)));
+    cn3 = Math.max(cn3, cn2);
     var w = clamp(wTop, 0.0, 1.0);
-    var cn = w <= 0.5 ? cn1 + (cn2 - cn1) * (w / 0.5) : cn2 + (cn3 - cn2) * ((w - 0.5) / 0.5);
-    cn = clamp(cn, 1.0, 100.0);
+    var cn = clamp(pyRound(cn1 + (cn3 - cn1) * w), 1.0, 100.0);
     var s = 25400.0 / cn - 254.0, ia = CN_LAMBDA * s;
     if (p <= ia) return 0.0;
     return (p - ia) * (p - ia) / (p - ia + s);
   }
+  function cnWetnessWeights(dz, n, depth) {
+    var out = [], prev = 0.0, cum = 0.0;
+    for (var i = 0; i < n; i++) {
+      if (cum >= depth) { out.push(0.0); continue; }
+      cum = Math.min(cum + dz, depth);
+      var wx = 1.016 * (1.0 - Math.exp(-4.16 * cum / depth));
+      out.push(clamp(wx - prev, 0.0, 1.0));
+      prev = wx;
+    }
+    return out;
+  }
 
   // cfg: {crop, soil, management:{irrigation, net_irrigation_threshold, mulch_cover, wetted_fraction,
-  //       fertility_stress, ece_dsm}, co2_ppm, initial_rel_wc, n_compartments}
+  //       fertility_stress, ece_dsm}, co2_ppm, initial_rel_wc, n_compartments, initial_theta}
   function Engine(cfg) {
     cfg = cfg || {};
     this.crop = typeof cfg.crop === "object" ? cfg.crop : CROP_PRESETS[cfg.crop || "maize"];
@@ -313,16 +494,102 @@ var OAC = (function () {
     this.dz = this.soil.z_max_m / this.n;
     this.z_root_max = Math.min(this.crop.z_root_max, this.soil.z_max_m);
     this.tau = drainageTau(this.soil.ksat_mm_day);
+    this.initial_theta = null;
+    if (cfg.initial_theta != null) {
+      if (cfg.initial_theta.length !== this.n) throw new Error("initial_theta needs " + this.n + " values");
+      var lo = 0.5 * this.soil.theta_pwp, hi = this.soil.theta_sat;
+      this.initial_theta = cfg.initial_theta.map(function (x) {
+        if (!(x >= lo - 1e-12 && x <= hi + 1e-12)) throw new Error("initial_theta values must lie in [" + lo + ", " + hi + "]");
+        return Math.min(hi, Math.max(lo, x));
+      });
+    }
   }
   Engine.prototype._overlap = function (l, zt, zb) {
     var a = l * this.dz, b = (l + 1) * this.dz;
     return Math.max(0.0, Math.min(b, zb) - Math.max(a, zt));
   };
+  Engine.prototype._layerWater = function (theta, z) {
+    var w = 0.0, ztot = 0.0;
+    for (var l = 0; l < theta.length; l++) {
+      if (ztot >= z - 1e-9) break;
+      var frac = Math.min(1.0, (z - ztot) / this.dz);
+      w += 1000.0 * theta[l] * frac * this.dz;
+      ztot += frac * this.dz;
+    }
+    return w;
+  };
+  Engine.prototype._extractEvaporation = function (theta, amount, z) {
+    var lost = 0.0, ztot = 0.0, vol = this.dz * 1000.0, thDry = 0.5 * this.soil.theta_pwp;
+    for (var l = 0; l < this.n; l++) {
+      var frac = Math.min(1.0, (z - ztot) / this.dz);
+      var still = amount - lost;
+      var avail = (theta[l] - thDry) * vol * frac;
+      if (avail > 0.0 && still > 0.0) {
+        var take = Math.min(avail, still);
+        theta[l] -= take / vol;
+        lost += take;
+      }
+      ztot += frac * this.dz;
+      if (amount - lost < 1e-6 || ztot >= 0.999999 * z) break;
+    }
+    return lost;
+  };
+  Engine.prototype._evapWRel = function (theta, z, startPct) {
+    var s = this.soil, wSat = 1000.0 * s.theta_sat * z, wFc = 1000.0 * s.theta_fc * z;
+    var wUp = startPct / 100.0 * (wSat - (wFc - s.rew_mm)) + (wFc - s.rew_mm);
+    var wLo = 1000.0 * s.theta_pwp * z / 2.0;
+    return (this._layerWater(theta, z) - wLo) / (wUp - wLo);
+  };
+  Engine.prototype._stage2Start = function (theta) {
+    var s = this.soil, wSat = 1000.0 * s.theta_sat * Z_EVAP_M, wFc = 1000.0 * s.theta_fc * Z_EVAP_M;
+    var x = this._layerWater(theta, Z_EVAP_M) - (wFc - s.rew_mm);
+    if (x <= 1e-7) return 0;
+    return pyRound(100.0 * x / (wSat - (wFc - s.rew_mm)));
+  };
+  // Eq. (3): unstressed rooting depth (AquaCrop)
   Engine.prototype.rootDepth = function (gdd) {
-    var c = this.crop, z0 = Math.min(c.z_root_min, this.z_root_max);
-    if (gdd <= c.gdd_emergence) return z0;
-    var frac = clamp((gdd - c.gdd_emergence) / Math.max(1e-9, c.gdd_max_root - c.gdd_emergence), 0.0, 1.0);
-    return z0 + (this.z_root_max - z0) * frac;
+    var c = this.crop, zr;
+    if (c.z_root_min >= c.z_root_max || gdd >= c.gdd_max_root) return Math.min(c.z_root_max, this.z_root_max);
+    var zIni = ROOT_ZINI_FRACTION * c.z_root_min, t0 = c.gdd_emergence / 2.0;
+    if (c.gdd_max_root <= t0) zr = zIni + (c.z_root_max - zIni) * Math.max(0.0, gdd) / c.gdd_max_root;
+    else if (gdd <= t0) zr = zIni;
+    else {
+      var shape = pyRound(10.0 * (c.root_shape != null ? c.root_shape : 1.5));
+      zr = zIni + (c.z_root_max - zIni) * Math.pow((gdd - t0) / (c.gdd_max_root - t0), 10.0 / shape);
+    }
+    return Math.min(Math.max(zr, c.z_root_min), this.z_root_max);
+  };
+  Engine.prototype._rootClock = function (zr) {
+    var c = this.crop, zIni = ROOT_ZINI_FRACTION * c.z_root_min, t0 = c.gdd_emergence / 2.0;
+    var shape = pyRound(10.0 * (c.root_shape != null ? c.root_shape : 1.5));
+    var zf = Math.pow((zr - zIni) / (c.z_root_max - zIni), shape / 10.0);
+    return zf * (c.gdd_max_root - t0) + t0;
+  };
+  // Eq. (3b): one day of root deepening under stress (AquaCrop AdjustedRootingDepth)
+  Engine.prototype.deepenRoots = function (zrPrev, gdd, dgdd, theta, trRatio) {
+    var c = this.crop, s = this.soil, zIni = ROOT_ZINI_FRACTION * c.z_root_min;
+    var tPrev = gdd - dgdd, tNow = gdd;
+    if (c.z_root_min < c.z_root_max && zrPrev > zIni) {
+      var tZmin = c.gdd_emergence;
+      if (c.gdd_max_root > c.gdd_emergence / 2.0) tZmin = this._rootClock(c.z_root_min);
+      if (gdd > tZmin) {
+        tPrev = this._rootClock(zrPrev);
+        tNow = Math.min(tPrev + dgdd, gdd);
+      }
+    }
+    var dz = this.rootDepth(tNow) - this.rootDepth(tPrev);
+    if (trRatio !== null && trRatio < 1.0)
+      dz *= (Math.exp(trRatio * ROOT_KS_SHAPE) - 1.0) / (Math.exp(ROOT_KS_SHAPE) - 1.0);
+    if (dz > 0.001) {
+      var pZexp = c.p_sto_upper + (1.0 - c.p_sto_upper) / 2.0;
+      var l = Math.min(this.n - 1, Math.max(0, Math.ceil((zrPrev + dz) / this.dz - 1e-9) - 1));
+      var tawL = s.theta_fc - s.theta_pwp;
+      if (theta[l] < s.theta_fc - pZexp * tawL) {
+        if (theta[l] <= s.theta_pwp) dz = 0.0;
+        else dz *= waterStressCoefficient((s.theta_fc - theta[l]) / tawL, pZexp, 1.0, c.f_shape_sto);
+      }
+    }
+    return Math.max(zrPrev, zrPrev + dz);
   };
   Engine.prototype._rootZone = function (theta, zr) {
     var s = this.soil, taw = 0.0, dr = 0.0;
@@ -334,14 +601,70 @@ var OAC = (function () {
     }
     return [taw, Math.max(0.0, dr)];
   };
-  Engine.prototype._rootWeights = function (zr) {
-    var q = zr / 4.0, w = [];
-    for (var l = 0; l < this.n; l++) {
-      var acc = 0.0;
-      for (var k = 0; k < 4; k++) acc += this._overlap(l, k * q, (k + 1) * q) * ROOT_SINK_WEIGHTS[k] / q;
-      w.push(acc);
+  // Eq. (11b): relative depletion driving the stresses (root zone, or a wetter top soil)
+  Engine.prototype._stressDepletion = function (theta, zr) {
+    var rz = this._rootZone(theta, zr), d = rz[0] > 0.0 ? rz[1] / rz[0] : 0.0;
+    if (zr > Z_TOP_SWC_M) {
+      var t = this._rootZone(theta, Z_TOP_SWC_M);
+      if (t[0] > 0.0) d = Math.min(d, t[1] / t[0]);
     }
-    return w;
+    return d;
+  };
+  Engine.prototype._ccNoStress = function (gdd) {
+    var c = this.crop;
+    if (gdd < c.gdd_emergence) return 0.0;
+    if (gdd < c.gdd_senescence) return Math.min(c.ccx, ccAtGdd(gdd - c.gdd_emergence, c.cc0, c.cgc, c.ccx));
+    var ccSen = Math.min(c.ccx, ccAtGdd(c.gdd_senescence - c.gdd_emergence, c.cc0, c.cgc, c.ccx));
+    return naturalSenescenceCC(ccSen, c.cdc, c.ccx, gdd - c.gdd_senescence);
+  };
+  // Eqs. (20)-(20c): root water uptake compartment by compartment (AquaCrop)
+  Engine.prototype._extractTranspiration = function (theta, zr, trPot, pSto, scor) {
+    var c = this.crop, s = this.soil, vol = this.dz * 1000.0, tawC = s.theta_fc - s.theta_pwp, l;
+    var zLim = zr, rz = this._rootZone(theta, zr), taw = rz[0], dr = rz[1];
+    var dRel = taw > 0.0 ? dr / taw : 0.0;
+    if (zr > Z_TOP_SWC_M) {
+      var t = this._rootZone(theta, Z_TOP_SWC_M);
+      if (t[0] > 0.0 && t[1] / t[0] < dRel) { zLim = Z_TOP_SWC_M; taw = t[0]; dr = t[1]; dRel = t[1] / t[0]; }
+    }
+    var red = 1.0;
+    if (taw > 0.0) {
+      var wFc = 1000.0 * s.theta_fc * zLim, wThresh = wFc - pSto * taw;
+      if (wFc - dr < 0.999 * wThresh) red = ksLinear(dRel, pSto);
+    }
+    var trMax = red * trPot;
+    if (trMax <= 0.0) return 0.0;
+    var sx = smaxTopBottom(c.sx_top_q != null ? c.sx_top_q : 0.048, c.sx_bot_q != null ? c.sx_bot_q : 0.012);
+    var thetaCrit = s.theta_fc - pSto * tawC, major = [], minorW = [], sBot = sx[0], cum = 0.0, totW = 0.0;
+    for (l = 0; l < this.n; l++) { major.push(0.0); minorW.push(0.0); }
+    for (l = 0; l < this.n; l++) {
+      var wf = this._overlap(l, 0.0, zr) / this.dz;
+      if (wf <= 0.0) break;
+      var sTop = sBot;
+      cum += this.dz;
+      if (cum <= zr) sBot = sx[1] * scor + (sx[0] - sx[1] * scor) * (zr - cum) / zr;
+      else sBot = sx[1] * scor;
+      var smax = Math.min(0.06, (sTop + sBot) / 2.0), alfa;
+      if (theta[l] >= thetaCrit) alfa = 1.0;
+      else if (theta[l] > s.theta_pwp) alfa = waterStressCoefficient((s.theta_fc - theta[l]) / tawC, pSto, 1.0, c.f_shape_sto);
+      else alfa = 0.0;
+      major[l] = vol * alfa * wf * smax;
+      if (wf > 1e-5) minorW[l] = vol * wf * smax;
+    }
+    for (l = 0; l < this.n; l++) totW += minorW[l];
+    if (totW <= 0.0) return 0.0;
+    var transp = 0.0, residue = 0.0;
+    for (l = 0; l < this.n; l++) {
+      var minor = trMax * minorW[l] / totW, want = trMax - transp, sink;
+      if (minor <= 1e-5 || want <= 1e-5) continue;
+      if (minor < major[l]) {
+        if (minor + residue > major[l]) { residue -= major[l] - minor; sink = major[l]; }
+        else { sink = minor + residue; residue = 0.0; }
+      } else { sink = major[l]; residue += minor - major[l]; }
+      sink = Math.max(0.0, Math.min(sink, want, (theta[l] - s.theta_pwp) * vol));
+      theta[l] -= sink / vol;
+      transp += sink;
+    }
+    return transp;
   };
   Engine.prototype.storage = function (theta) {
     var t = 0.0; for (var l = 0; l < theta.length; l++) t += theta[l];
@@ -351,20 +674,36 @@ var OAC = (function () {
   Engine.prototype.simulate = function (days) {
     var c = this.crop, s = this.soil, m = this.management, n = this.n, dz = this.dz, vol = dz * 1000.0;
     var theta = [], l;
-    for (l = 0; l < n; l++) theta.push(s.theta_pwp + this.initial_rel_wc * (s.theta_fc - s.theta_pwp));
+    if (this.initial_theta) theta = this.initial_theta.slice();
+    else for (l = 0; l < n; l++) theta.push(s.theta_pwp + this.initial_rel_wc * (s.theta_fc - s.theta_pwp));
     var thetaMin = 0.5 * s.theta_pwp;
     var fCo2 = co2WpFactor(this.co2_ppm, c.co2_sink_strength), fFert = 1.0 - m.fertility_stress;
+    var gddFull = gddToFullCanopy(c);
+    var kcDeclinePct = c.kc_decline_pct != null ? c.kc_decline_pct : 11.0;
     var ksSalt = salinityStressCoefficient(m.ece_dsm, c.ece_lower, c.ece_upper);
     var mulchFactor = 1.0 - MULCH_ALPHA * m.mulch_cover;
-    var nEvap = 0; for (l = 0; l < n; l++) if (l * dz < Z_EVAP_M) nEvap++;
-    nEvap = Math.max(1, nEvap);
-    var cnW = [], cnDepth = 0.0;
-    for (l = 0; l < n; l++) { cnW.push(this._overlap(l, 0.0, Z_CN_M)); cnDepth += cnW[l]; }
+    var cnW = cnWetnessWeights(dz, n, Z_CN_M);
 
     var gdd = 0.0, cc = 0.0, ccxAct = 0.0, biomass = 0.0, kPol = 1.0, hi = 0.0;
     var emerged = false, matured = false, canopyDead = false, maturityDay = null;
-    var wSurf = 0.0, lastWetByIrr = false, prevEtPot = 0.0;
+    var senOn = false, ccTop = 0.0, sumEtoStress = 0.0, ccLate = null, isProtected = false;
+    var gddFinal = gddFinalCanopy(c), ccoAdj = c.cc0, ccxAdj = null;
+    var germinated = c.sown === false;
+    var etoDormancy = c.eto_dormancy_mm != null ? c.eto_dormancy_mm : 50.0;
+    var wSurf = 0.0, prevEtPot = 0.0;
+    var evapZ = Z_EVAP_M, stage2Start = this._stage2Start(theta), entireSurface = true, evapLimitOn = false, prevEvap = 0.0;
+    var lateePct = c.cc_evap_late_pct != null ? c.cc_evap_late_pct : 50.0;
     var flStart = c.gdd_flowering, flEnd = c.gdd_flowering + c.gdd_flowering_duration;
+    var zrPrev = null, prevTr = 0.0, prevTrPot = 0.0, rootScor = 1.0;
+    var hiMaxPct = pyRound(100.0 * c.hi0);
+    var gddYf = c.gdd_yield_formation ? c.gdd_yield_formation : c.gdd_maturity - c.gdd_flowering;
+    gddYf = Math.max(1, pyRound(gddYf));
+    var hiPars = hiBuildupParameters(hiMaxPct, gddYf), higc = hiPars[1], tSwitch = hiPars[2], higcLin = hiPars[3];
+    var hiFinalPct = hiMaxPct, gddAtFlowering = null;
+    // water-stress adjustment of HI, Eqs. (27d)-(27g)
+    var biomassUnlim = 0.0, ccxWitherPot = 0.0, hiBef = null, scorAt1 = 0.0, scorAt2 = 0.0, hiAt1 = 1.0, hiAt2 = 1.0, hiMult = 1.0;
+    var aHi = c.a_hi != null ? c.a_hi : null, bHi = c.b_hi != null ? c.b_hi : null;
+    var hiTmax1 = c.determinate !== false ? c.gdd_flowering_duration / 2.0 : c.gdd_senescence - c.gdd_flowering, hiTmax2 = gddYf;
     var tot = { precip: 0, irrigation: 0, runoff: 0, deep_percolation: 0, evaporation: 0, transpiration: 0, transpiration_pot: 0, eto: 0 };
     var maxErr = 0.0, heatDays = 0, stoSum = 0.0, activeDays = 0;
     var thLo = Math.min.apply(null, theta), thHi = Math.max.apply(null, theta);
@@ -380,9 +719,21 @@ var OAC = (function () {
       var gddPrev = gdd;
       if (cropActive) {
         gdd += dgdd;
-        if (!emerged && gdd >= c.gdd_emergence) { emerged = true; cc = c.cc0; ccxAct = c.cc0; }
+        if (!emerged && gdd >= c.gdd_emergence) { emerged = true; cc = c.cc0; ccxAct = c.cc0; isProtected = true; }
       }
-      var zr = this.rootDepth(gdd);
+      var zr;
+      if (zrPrev === null) zr = this.rootDepth(gdd);
+      else if (cropActive && germinated && !canopyDead) {
+        var trRatio = prevTrPot > 0.0 ? prevTr / prevTrPot : null;
+        zr = this.deepenRoots(zrPrev, gdd, dgdd, theta, trRatio);
+        // Eq. (20a): denser roots when deepening was restricted
+        var zrFree = this.rootDepth(gdd);
+        if (pyRound(zr * 1000) < pyRound(zrFree * 1000) && zr > 0.0) {
+          var sxs = smaxTopBottom(c.sx_top_q != null ? c.sx_top_q : 0.048, c.sx_bot_q != null ? c.sx_bot_q : 0.012);
+          rootScor = sxs[1] > 0.0 ? (2.0 * (zrFree / zr) * ((sxs[0] + sxs[1]) / 2.0) - sxs[0]) / sxs[1] : 1.0;
+          if (tot.transpiration_pot > 0.0) rootScor = Math.max(1.0, rootScor * tot.transpiration / tot.transpiration_pot);
+        } else rootScor = 1.0;
+      } else zr = zrPrev;
 
       // 2. irrigation
       var irr = 0.0;
@@ -397,10 +748,7 @@ var OAC = (function () {
 
       // 3. runoff + infiltration
       var wTop = 0.0;
-      if (cnDepth > 0.0) {
-        for (l = 0; l < n; l++) if (cnW[l] > 0.0) wTop += cnW[l] * (theta[l] - s.theta_pwp) / (s.theta_fc - s.theta_pwp);
-        wTop /= cnDepth;
-      }
+      for (l = 0; l < n; l++) if (cnW[l] > 0.0) wTop += cnW[l] * (Math.max(theta[l], s.theta_pwp) - s.theta_pwp) / (s.theta_fc - s.theta_pwp);
       var runoff = curveNumberRunoff(w.precip, s.curve_number, wTop);
       var infl = w.precip - runoff + irr;
       if (infl > s.ksat_mm_day) { runoff += infl - s.ksat_mm_day; infl = s.ksat_mm_day; }
@@ -426,106 +774,226 @@ var OAC = (function () {
       }
       var deepPerc = flux;
 
+      // 4b. germination: a sown crop's thermal clock waits for a moist seedbed, Eq. (2b)
+      if (cropActive && !germinated) {
+        var zGerm = Math.min(c.z_root_min, this.z_root_max), wAct = 0.0, wFc = 0.0, wWp = 0.0;
+        for (l = 0; l < n; l++) {
+          var fG = this._overlap(l, 0.0, zGerm);
+          wAct += theta[l] * fG; wFc += s.theta_fc * fG; wWp += s.theta_pwp * fG;
+        }
+        if (wAct < wWp + (wFc - wWp) * GERMINATION_TAW_FRACTION) {
+          gdd = 0.0; emerged = false; cc = 0.0; ccxAct = 0.0; isProtected = false;
+          zr = this.rootDepth(gdd);
+        } else germinated = true;
+      }
+
       // 5. stresses
       var rz = this._rootZone(theta, zr), taw = rz[0], dr = rz[1];
       var dRel = taw > 0.0 ? dr / taw : 0.0;
-      var ksExp = waterStressCoefficient(dRel, c.p_exp_upper, c.p_exp_lower, c.f_shape_exp);
-      var ksSto = waterStressCoefficient(dRel, c.p_sto_upper, 1.0, c.f_shape_sto);
-      var ksSen = waterStressCoefficient(dRel, c.p_sen_upper, 1.0, c.f_shape_sen);
+      // Eq. (11b): stress uses the top soil when it is relatively wetter than the root zone
+      var dRelStress = this._stressDepletion(theta, zr);
+      var pExpUp = c.p_exp_upper, pExpLo = c.p_exp_lower, pStoUp = c.p_sto_upper, pSenUp = c.p_sen_upper;
+      if (c.p_eto_adjust !== false) {
+        pExpUp = adjustPToEto(c.p_exp_upper, w.eto);
+        pExpLo = adjustPToEto(c.p_exp_lower, w.eto);
+        pStoUp = adjustPToEto(c.p_sto_upper, w.eto);
+        pSenUp = Math.min(adjustPToEto(c.p_sen_upper, w.eto), 0.98);
+      }
+      var ksExp = waterStressCoefficient(dRelStress, pExpUp, pExpLo, c.f_shape_exp);
+      var ksSto = waterStressCoefficient(dRelStress, pStoUp, 1.0, c.f_shape_sto);
+      var ksSen = waterStressCoefficient(dRelStress, pSenUp, 1.0, c.f_shape_sen);
       var ksCold = coldStressCoefficient(dgdd, c.gdd_cold_upper);
 
       // 6. canopy
       if (emerged && cropActive && !canopyDead) {
-        if (gdd < c.gdd_senescence && ksSen >= 1.0) {
-          var cgcEff = c.cgc * ksExp * ksSalt;
-          if (cgcEff > 0.0 && cc < c.ccx) {
-            var half = 0.5 * c.ccx;
-            if (cc <= half) {
-              var grown = cc * Math.exp(cgcEff * dgdd);
-              if (grown > half) {
-                var tCross = Math.log(half / cc) / cgcEff;
-                cc = c.ccx - half * Math.exp(-cgcEff * (dgdd - tCross));
-              } else cc = grown;
+        if (isProtected && cc > 1.25 * c.cc0) isProtected = false;
+        // Eq. (17d): during an episode senescence continues down to p_sen (1 - beta)
+        var pSenTrigger = (senOn && c.p_eto_adjust !== false) ? pSenUp * (1.0 - SEN_BETA) : pSenUp;
+        var stressed = dRelStress > pSenTrigger && !isProtected;
+        if (!stressed) { senOn = false; sumEtoStress = 0.0; }
+        var ccPrev = cc;
+        if (gdd < gddFinal && !stressed) {
+          // canopy expansion along a curve stretched to gddFinal, Eqs. (15)-(16b)
+          var ccPot = Math.min(c.ccx, ccAtGdd(gdd - c.gdd_emergence, c.cc0, c.cgc, c.ccx));
+          if (ccPrev <= ccoAdj || (isProtected && ccPrev <= 1.25 * c.cc0)) {
+            cc = isProtected ? ccPot : ccoAdj * Math.exp(c.cgc * dgdd);
+          } else if (ccPrev < 0.97999 * c.ccx) {
+            var cgcAdj = c.cgc * ksExp * ksSalt;
+            if (cgcAdj > 0.0) {
+              var tNow = gddOnCurve(ccPrev, ccoAdj, c.ccx, cgcAdj);
+              if (tNow > 0.0) {
+                ccxAdj = ccAtGdd(tNow + (gddFinal - gdd) + dgdd, ccoAdj, cgcAdj, c.ccx);
+                if (Math.abs(ccPrev - 0.97999 * c.ccx) < 0.001) cc = ccPot;
+                else if (ccPrev >= ccxAdj) cc = ccPrev;
+                else {
+                  var tAdj = gddOnCurve(ccPrev, ccoAdj, ccxAdj, cgcAdj);
+                  cc = tAdj < 0.0 ? ccPrev : ccAtGdd(tAdj + dgdd, ccoAdj, cgcAdj, ccxAdj);
+                }
+              } else cc = ccPrev;
             } else {
-              cc = c.ccx - (c.ccx - cc) * Math.exp(-cgcEff * dgdd);
+              cc = ccPrev;
+              ccoAdj = cc > ccoAdj ? c.cc0 : cc;
             }
-            cc = Math.min(cc, c.ccx);
+          } else {
+            cc = ccPot;
+            ccoAdj = c.cc0;
           }
+          cc = Math.min(cc, c.ccx);
+          ccxAdj = cc;
           ccxAct = Math.max(ccxAct, cc);
+        } else if (gdd < c.gdd_senescence && !stressed) {
+          // mid-season: the canopy holds the cover it reached, Eq. (16c)
+          if (ccxAdj === null) ccxAdj = ccPrev;
+          cc = Math.min(ccxAdj, c.ccx);
+        } else if (gdd < c.gdd_senescence) {
+          // early (water-stress) senescence, Eqs. (17b)-(17c)
+          evapLimitOn = true;
+          if (!senOn) { ccTop = cc; senOn = true; }
+          var ccSen = earlySenescenceCC(cc, ccTop, c.cdc * (1.0 - Math.pow(ksSen, 8)), dgdd);
+          if (ccSen <= c.cc0) {
+            sumEtoStress += w.eto;
+            ccSen = (sumEtoStress <= etoDormancy && gdd < gddFinal) ? c.cc0 : 0.0;
+          }
+          cc = Math.min(cc, ccSen);
+          ccxAdj = cc;
+          ccoAdj = Math.min(cc, c.cc0);
         } else {
-          var cdcEff = gdd >= c.gdd_senescence ? c.cdc * (2.0 - ksSen) : c.cdc * (1.0 - Math.pow(ksSen, 8));
-          var ref = Math.max(ccxAct, 1e-9);
-          var u = Math.max(0.0, 1.0 - cc / ref);
-          var g = (1.0 + 20.0 * u) * Math.exp(cdcEff / ref * dgdd);
-          cc = Math.max(0.0, ref * (1.0 - 0.05 * (g - 1.0)));
-          if (cc < CC_DEAD) { cc = 0.0; canopyDead = true; }
+          // late-season senescence, Eq. (17a), plus water-stress decline
+          if (ccLate === null) ccLate = cc;
+          var ccNew = Math.min(cc, naturalSenescenceCC(ccLate, c.cdc, c.ccx, gdd - c.gdd_senescence));
+          if (stressed) {
+            evapLimitOn = true;
+            if (!senOn) { ccTop = cc; senOn = true; }
+            ccNew = Math.min(ccNew, earlySenescenceCC(cc, ccTop, c.cdc * (1.0 - Math.pow(ksSen, 8)), dgdd));
+          }
+          cc = ccNew;
         }
+        if (cc < CC_DEAD) { cc = 0.0; canopyDead = true; }
       }
       if (!cropActive) cc = 0.0;
       var ccStar = microAdvectionCC(cc);
 
-      // 7. soil evaporation
-      if (w.precip > 0.0) lastWetByIrr = false; else if (irr > 0.0) lastWetByIrr = true;
-      if (infl > 0.0) wSurf = Math.min(s.rew_mm, wSurf + infl);
-      var ePot = KEX * (1.0 - ccStar) * w.eto * mulchFactor;
-      if (lastWetByIrr) ePot *= m.wetted_fraction;
-      var e1 = Math.min(ePot, wSurf);
-      wSurf -= e1;
-      var thE = 0.0; for (l = 0; l < nEvap; l++) thE += theta[l]; thE /= nEvap;
-      var wRel = clamp((thE - thetaMin) / (s.theta_fc - thetaMin), 0.0, 1.0);
-      var kr = (Math.exp(EVAP_DECLINE_FK * wRel) - 1.0) / (Math.exp(EVAP_DECLINE_FK) - 1.0);
-      var eReq = e1 + kr * (ePot - e1);
-      var evap = 0.0;
-      for (l = 0; l < nEvap; l++) {
-        if (eReq - evap <= 0.0) break;
-        var availE = Math.max(0.0, (theta[l] - thetaMin) * vol);
-        var takeE = Math.min(availE, eReq - evap);
-        theta[l] -= takeE / vol;
-        evap += takeE;
+      // 7. soil evaporation (AquaCrop Stage 1 / Stage 2), Eqs. (21)-(22b)
+      if (w.precip > 0.0 || (irr > 0.0 && m.irrigation !== "net_requirement")) {
+        wSurf = Math.min(s.rew_mm, Math.max(0.0, w.precip + irr - runoff));
+        stage2Start = null;
+        evapZ = Z_EVAP_M;
       }
+      var cropOn = emerged && cropActive;
+      var ePotTot = potentialEvaporation(w.eto, cc, ccStar, c.ccx, ccxAct, lateePct,
+                                         gdd > c.gdd_senescence, evapLimitOn, cropOn);
+      var ePot = ePotTot * mulchFactor;
+      if (irr > 0.0 && m.wetted_fraction < 1.0) entireSurface = false;
+      if (w.precip > 1.0 || (cropActive && m.irrigation === "net_requirement")) entireSurface = true;
+      if (!entireSurface) {
+        wSurf *= m.wetted_fraction;
+        ePot = Math.min(ePot, Math.max(ePotTot * m.wetted_fraction, prevEvap));
+      }
+      var evap = 0.0;
+      if (ePot > 0.0) {
+        if (wSurf > 0.0) {
+          var want = Math.min(ePot, wSurf);
+          var got = this._extractEvaporation(theta, want, Z_EVAP_M);
+          wSurf -= got;
+          if (Math.abs(want - got) > 1e-4) wSurf = 0.0;
+          evap += got;
+          if (wSurf < 1e-6) { wSurf = 0.0; stage2Start = this._stage2Start(theta); evapZ = Z_EVAP_M; }
+        }
+        if (ePot - evap > 1e-6) {
+          if (stage2Start === null) stage2Start = this._stage2Start(theta);
+          var eRem = ePot - evap;
+          for (var step = 0; step < EVAP_STAGE2_STEPS; step++) {
+            var wRelE = this._evapWRel(theta, evapZ, stage2Start);
+            while (wRelE < EVAP_EXPAND_FRACTION * (Z_EVAP_MAX_M - evapZ) / (Z_EVAP_MAX_M - Z_EVAP_M) &&
+                   evapZ < Z_EVAP_MAX_M - 1e-9) {
+              evapZ = Math.round((evapZ + 0.001) * 1e6) / 1e6;
+              wRelE = this._evapWRel(theta, evapZ, stage2Start);
+            }
+            evap += this._extractEvaporation(theta, soilEvaporationKr(wRelE) * eRem / EVAP_STAGE2_STEPS, evapZ);
+          }
+        }
+      }
+      prevEvap = evap;
 
-      // 8. transpiration
+      // 8. transpiration with compartment-wise root extraction
+      var kcTr = kcTrAdjusted(c.kc_tr_x, kcDeclinePct, ccxAct, gdd, gddFull, c.gdd_maturity, this.co2_ppm);
+      // Eq. (19b): transpiration falls with the withered fraction of the canopy
+      var fSenTr = (cc > 0.001 && cc < ccxAct && ccxAct > 0.01) ? cc / ccxAct : 1.0;
       var trPot = 0.0, transp = 0.0;
       if (emerged && cropActive && cc > 0.0) {
-        trPot = w.eto * c.kc_tr_x * ccStar * ksCold * ksSalt;
-        var trReq = trPot * ksSto;
-        if (trReq > 0.0) {
-          var wts = this._rootWeights(zr), takes = [], sumT = 0.0;
-          for (l = 0; l < n; l++) {
-            var tk = 0.0;
-            if (wts[l] > 0.0) tk = Math.min(Math.max(0.0, (theta[l] - s.theta_pwp) * vol), trReq * wts[l]);
-            takes.push(tk); sumT += tk;
-          }
-          var shortfall = trReq - sumT;
-          for (l = 0; l < n; l++) {
-            if (shortfall <= 1e-12) break;
-            if (wts[l] > 0.0) {
-              var av = Math.max(0.0, (theta[l] - s.theta_pwp) * vol) - takes[l];
-              var extra = Math.min(Math.max(0.0, av), shortfall);
-              takes[l] += extra; shortfall -= extra;
-            }
-          }
-          for (l = 0; l < n; l++) if (takes[l] > 0.0) { theta[l] -= takes[l] / vol; transp += takes[l]; }
-        }
+        trPot = w.eto * kcTr * ccStar * fSenTr * ksCold * ksSalt;
+        if (trPot > 0.0 && zr > 0.0001) transp = this._extractTranspiration(theta, zr, trPot, pStoUp, rootScor);
       }
 
       // 9. biomass, pollination, HI
       var ksHeat = 1.0;
       if (emerged && cropActive) {
-        var fYield = gdd > flStart ? c.wp_yield_factor : 1.0;
+        // reference HI of the day (logistic build-up after flowering), Eq. (27)
+        var floweringToday = false;
+        if (gddAtFlowering === null && gdd >= flStart) { gddAtFlowering = gdd; floweringToday = true; }
+        var tHi = gddAtFlowering !== null ? gdd - gddAtFlowering : -1.0;
+        var hd = harvestIndexDay(tHi, hiMaxPct, higc, tSwitch, higcLin, !!c.tuber), hiDay = hd[0], lag = hd[1];
+        if (tHi > 0.0) {
+          var ccThr = HI_FINAL_CC_PCT;
+          if (100.0 * c.cc0 > HI_FINAL_CC_PCT) ccThr = 100.0 * 1.1 * c.cc0;
+          if (hiFinalPct === hiMaxPct && tHi <= gddYf && cc <= ccThr / 100.0 && ccxAct > 0.0 && cc < ccxAct)
+            hiFinalPct = pyRound(hiDay);
+          hiDay = Math.min(hiDay, hiFinalPct);
+        }
+        // WP* declines towards f_yield over the lag phase of yield formation, Eq. (27c)
+        var fYield = 1.0;
+        if (hiDay > 0.0) {
+          var fSwitch = c.determinate !== false ? lag : Math.min(1.0, tHi / (gddYf / 3.0));
+          fYield = 1.0 - (1.0 - c.wp_yield_factor) * fSwitch;
+        }
         if (transp > 0.0 && w.eto > 0.0) biomass += c.wp_star * fCo2 * (transp / w.eto) * fFert * fYield;
+        if (hiBef === null) {
+          // biomass without water stress, for the HI effect of stress before flowering
+          var ccPot = this._ccNoStress(gdd);
+          ccxWitherPot = Math.max(ccxWitherPot, ccPot);
+          if (ccPot > 0.0 && w.eto > 0.0) {
+            var kcPot = kcTrAdjusted(c.kc_tr_x, kcDeclinePct, c.ccx, gdd, gddFull, c.gdd_maturity, this.co2_ppm);
+            var fSenPot = (ccPot > 0.001 && ccPot < ccxWitherPot && ccxWitherPot > 0.01) ? ccPot / ccxWitherPot : 1.0;
+            var trNos = w.eto * kcPot * microAdvectionCC(ccPot) * fSenPot * ksCold;
+            biomassUnlim += c.wp_star * fCo2 * (trNos / w.eto) * fYield;
+          }
+        }
+        if (gddAtFlowering !== null && !floweringToday) {
+          // water-stress effects on HI from the day after flowering starts, Eqs. (27d)-(27g)
+          if (hiBef === null) {
+            var bPot = fFert * biomassUnlim;
+            hiBef = bPot >= 0.0001 * 100.0 ? hiMultiplierBeforeFlowering(Math.min(1.0, biomass / bPot), c.hi_increase_pct || 0.0) : 1.0;
+            if (cc <= 0.01) hiBef = (ccxAct > 0.0 && cc < ccxAct) ? 0.0 : 1.0;
+          }
+          var dRelHi = this._stressDepletion(theta, zr), yPos = gdd - flStart;
+          if (hiBef > 0.99 && cc > 0.001 && tHi > 0.0) {
+            if (aHi !== null && hiTmax1 > 0.0 && yPos <= hiTmax1) {
+              var ksLeaf = waterStressCoefficient(dRelHi, pExpUp, pExpLo, c.f_shape_exp);
+              scorAt1 += (1.0 + (1.0 - ksLeaf) / aHi) * dgdd / hiTmax1;
+              hiAt1 = (hiTmax1 / tHi) * scorAt1;
+            }
+            if (bHi !== null && hiTmax2 > 0.0 && yPos <= hiTmax2) {
+              var ksSt = waterStressCoefficient(dRelHi, pStoUp, 1.0, c.f_shape_sto);
+              var dcor = ksSt > 0.001 ? Math.pow(ksSt, 0.1) * (1.0 - (1.0 - ksSt) / bHi) : 0.0;
+              scorAt2 += dcor * dgdd / hiTmax2;
+              hiAt2 = (hiTmax2 / tHi) * scorAt2;
+            }
+          }
+          var hiAt = hiMultiplierAfterFlowering(hiAt1, hiAt2, hiTmax1, hiTmax2, aHi !== null, bHi !== null);
+          hiMult = Math.min(hiBef * hiAt, 1.0 + (c.dhi_max_pct || 0.0) / 100.0);
+        }
         var ov = Math.max(0.0, Math.min(gdd, flEnd) - Math.max(gddPrev, flStart));
         if (ov > 0.0) {
           ksHeat = heatPollinationCoefficient(w.tmax, c.t_heat_crit, c.t_heat_lethal);
           if (ksHeat < 1.0) heatDays++;
           kPol = Math.max(0.0, kPol - (ov / c.gdd_flowering_duration) * (1.0 - ksHeat));
         }
-        var hiFrac = clamp((gdd - flStart) / Math.max(1e-9, c.gdd_maturity - flStart), 0.0, 1.0);
-        hi = c.hi0 * kPol * hiFrac;
+        hi = hiDay / 100.0 * kPol * hiMult;
         activeDays++; stoSum += ksSto;
         if (gdd >= c.gdd_maturity) { matured = true; maturityDay = w.day; }
       }
-      prevEtPot = cropActive ? (w.eto * c.kc_tr_x * ccStar + ePot) : 0.0;
+      prevEtPot = cropActive ? (w.eto * kcTr * ccStar * fSenTr + ePot) : 0.0;
+      prevTr = transp; prevTrPot = trPot; zrPrev = zr;
 
       // 10. mass balance
       var s1 = this.storage(theta);
@@ -540,8 +1008,8 @@ var OAC = (function () {
         day: w.day, doy: w.doy, tmin: w.tmin, tmax: w.tmax, precip: w.precip, eto: w.eto, irrigation: irr,
         runoff: runoff, infiltration: infl, deep_percolation: deepPerc, evaporation: evap, transpiration: transp,
         transpiration_pot: trPot, gdd_day: dgdd, gdd: gdd, cc: cc, cc_star: ccStar, root_depth: zr,
-        taw_rz: taw, dr_rz: dr, d_rel: dRel, rz_rel_wc: taw > 0.0 ? 1.0 - dRel : 1.0,
-        ks_exp: ksExp, ks_sto: ksSto, ks_sen: ksSen, ks_cold: ksCold, ks_salt: ksSalt, ks_heat: ksHeat, k_pol: kPol,
+        taw_rz: taw, dr_rz: dr, d_rel: dRel, d_rel_stress: dRelStress, rz_rel_wc: taw > 0.0 ? 1.0 - dRel : 1.0,
+        ks_exp: ksExp, ks_sto: ksSto, ks_sen: ksSen, ks_cold: ksCold, ks_salt: ksSalt, ks_heat: ksHeat, k_pol: kPol, hi_water_factor: hiMult,
         biomass_t_ha: biomass / 100.0, hi: hi, yield_t_ha: biomass * hi / 100.0, storage_mm: s1, balance_error_mm: err
       });
     }

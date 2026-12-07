@@ -41,11 +41,11 @@ tool-calling engine.
 | Component | Implementation |
 |---|---|
 | Soil water | 10 equal compartments; USDA-SCS curve-number runoff with antecedent-moisture adjustment; exponential gravity drainage with $`\tau = 0.0866\,K_{sat}^{0.35}`$; deep percolation |
-| Phenology | Thermal time (FAO-66 Method 3) with $`T_{base}`$ / $`T_{upper}`$; linear root deepening |
+| Phenology | Thermal time (FAO-66 Method 3) with $`T_{base}`$ / $`T_{upper}`$; AquaCrop germination check and power-law root deepening |
 | Canopy | Exponential and logistic growth, stress-accelerated senescence (Steduto et al., 2009) |
 | Stress | $`K_{s,exp}`$, $`K_{s,sto}`$, $`K_{s,sen}`$ (Hsiao et al., 2009 shape curves), cold transpiration stress, salinity ($`EC_e`$) osmotic stress, heat-induced pollination failure |
-| ET partitioning | Micro-advection $`CC^*`$; transpiration with 40-30-20-10 root uptake; Stage 1 / Stage 2 soil evaporation with mulch ($`\alpha_m = 0.5`$) and wetted fraction |
-| Growth and yield | $`ET_o`$- and CO₂-normalised water productivity $`WP^*`$ (CO₂ response after Vanuytrecht et al.); harvest index build-up; $`Y = B \cdot HI`$ |
+| ET partitioning | Micro-advection $`CC^*`$; transpiration with AquaCrop's compartment-wise root water uptake; Stage 1 / Stage 2 soil evaporation with mulch ($`\alpha_m = 0.5`$) and wetted fraction |
+| Growth and yield | $`ET_o`$- and CO₂-normalised water productivity $`WP^*`$ (CO₂ response after Vanuytrecht et al.); logistic harvest-index build-up with AquaCrop's water-stress effects on HI; $`Y = B \cdot HI`$ |
 | Management | `rainfed`, `net_requirement`, `deficit_50` irrigation; mulch; wetted fraction; soil fertility; salinity |
 | Coupling | `simulate_shock_scenario()` emits JSON-serialisable `fsc-shock-v1` records |
 | Verification | Daily mass-balance closure < 1e-6 mm and $`0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}`$ asserted for every preset combination; JS/Python parity test |
@@ -161,6 +161,8 @@ open_aquacrop/engine.py      core engine (stdlib only)
 open_aquacrop/__init__.py    public API
 tests/test_water_balance.py  mass-balance, bounds, irrigation and fsc-shock-v1 tests
 tests/test_js_parity.py      Python vs JavaScript engine parity (needs node)
+tests/test_fao_benchmark.py  runs the FAO benchmark harness (alignment and invariants)
+benchmarks/                  FAO AquaCrop benchmark harness, reference data and results
 docs/FORMULATION.md          full mathematical specification
 index.html                   interactive web studio (GitHub Pages)
 AGENTS.md                    physical invariants for AI coding agents
@@ -173,12 +175,16 @@ AGENTS.md                    physical invariants for AI coding agents
 | Daily soil-water mass-balance closure (< 1e-6 mm, all presets) | Verified by unit tests (errors ~1e-13 mm) |
 | Compartment bounds $`0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}`$ | Verified by unit tests |
 | Python / JavaScript parity | Verified by unit test (when Node.js is available) |
-| Benchmark vs FAO AquaCrop v7.x `.OUT`: Tunis wheat | Planned |
-| Benchmark vs FAO AquaCrop v7.x `.OUT`: Davis maize | Planned |
-| Benchmark vs FAO AquaCrop v7.x `.OUT`: Hyderabad sorghum | Planned |
+| Benchmark harness vs official FAO AquaCrop output ([`benchmarks/`](benchmarks/README.md)) | Added: runs and reports, agreement not yet achieved |
+| Benchmark: Tunis wheat, FAO Training Handbook Ex. 7.1-7.6 (AquaCrop 6.1, 22-23 seasons each) | Phenology and forcing match; yield bias −6 % to +8 % ([results](benchmarks/RESULTS.md)) |
+| Benchmark: Brussels potato, Ex. 9.1 (AquaCrop 6.1, 30 seasons) | Yield bias −7 %, NSE 0.81 ([results](benchmarks/RESULTS.md)) |
+| Benchmark: Ottawa alfalfa, daily (AquaCrop v7.3 reference test case) | Canopy cover too high (soil fertility not represented) ([results](benchmarks/RESULTS.md)) |
+| Benchmark: daily runs of the official AquaCrop v7 build (Tunis wheat ×3, Champion maize, Hyderabad sorghum) | Canopy cover NSE 0.97-1.00 (0.91 on the layered soil); transpiration NSE 0.97-0.99; yield bias +2 % to +5 % in all five cases ([results](benchmarks/RESULTS.md)) |
 | Groundwater capillary rise, ponding/bunds, salt transport | Not implemented |
 
-Until the benchmarks are complete, treat results as illustrative.
+The benchmarks show structural gaps that are listed in
+[`benchmarks/README.md`](benchmarks/README.md#findings-open-aquacrop-010-december-2026).
+Until they are closed, treat results as illustrative.
 
 ## Citation
 
