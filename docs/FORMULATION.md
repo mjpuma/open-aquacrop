@@ -79,17 +79,42 @@ W_{Z_{r,0}} \ge W_{Z_{r,0}}^{PWP} + 0.20\,\big(W_{Z_{r,0}}^{FC} - W_{Z_{r,0}}^{P
 Until then $`GDD_t`$ is reset to 0 at the end of each day's check, so thermal time,
 emergence and root growth start from germination. Transplanted crops skip the check.
 
-The effective rooting depth expands linearly in thermal time from emergence to the
-time of maximum rooting depth $`GDD_{\mathrm{rx}}`$:
+Without stress, the rooting depth follows AquaCrop's power curve in thermal time.
+Deepening starts from $`Z_{\mathrm{ini}} = 0.7\,Z_{r,n}`$ (minimum rooting depth
+$`Z_{r,n}`$) at $`t_0 = GDD_{\mathrm{em}}/2`$ and reaches $`Z_{r,x}`$ at
+$`GDD_{\mathrm{rx}}`$:
 
 ```math
-Z_{r,t} = Z_{r,0} + (Z_{r,x} - Z_{r,0})\,
-\mathrm{clip}\!\left(\frac{GDD_t - GDD_{\mathrm{em}}}{GDD_{\mathrm{rx}} - GDD_{\mathrm{em}}},\,0,\,1\right),
-\qquad Z_{r,t} \in [Z_{r,0}, Z_{r,x}],
+Z_r^{\circ}(t) = \min\!\left(Z_{\max},\; \max\!\left(Z_{r,n},\;
+Z_{\mathrm{ini}} + (Z_{r,x} - Z_{\mathrm{ini}})
+\left(\frac{t - t_0}{GDD_{\mathrm{rx}} - t_0}\right)^{10/n_r}\right)\right),
+\qquad n_r = \mathrm{round}(10 f_{\mathrm{shape},r}),
 \qquad\qquad (3)
 ```
 
-with $`Z_{r,x}`$ capped at the soil depth $`Z_{\max}`$.
+for $`t_0 < t < GDD_{\mathrm{rx}}`$, with $`Z_r^{\circ} = Z_{r,n}`$ before $`t_0`$ and
+$`\min(Z_{r,x}, Z_{\max})`$ after $`GDD_{\mathrm{rx}}`$. $`f_{\mathrm{shape},r}`$ is the
+crop's root shape factor (1.5 by default).
+
+Under stress the roots deepen day by day (AquaCrop `AdjustedRootingDepth`). Once
+$`Z_{r,t-1}`$ exceeds $`Z_{\mathrm{ini}}`$ and $`GDD_t`$ has passed the time at which the
+curve reaches $`Z_{r,n}`$, the root clock restarts from the time $`\tau`$ at which the
+unstressed curve reaches yesterday's depth, $`Z_r^{\circ}(\tau) = Z_{r,t-1}`$. Then
+
+```math
+\Delta Z_t = \left[Z_r^{\circ}(\min(\tau + \Delta GDD_t,\, GDD_t)) - Z_r^{\circ}(\tau)\right]
+\frac{e^{-6\,T_{r,t-1}/T_{r,t-1}^{\mathrm{pot}}} - 1}{e^{-6} - 1}\;K_{s,\mathrm{front}},
+\qquad Z_{r,t} = Z_{r,t-1} + \max(0, \Delta Z_t) .
+\qquad\qquad (3b)
+```
+
+The middle factor applies only when $`T_r < T_r^{\mathrm{pot}}`$ on the previous day.
+$`K_{s,\mathrm{front}}`$ applies only when $`\Delta Z_t > 1`$ mm. It is Eq. (12) evaluated
+on the compartment at the new root front, with threshold
+$`p_{\mathrm{Zexp}} = p_{\mathrm{sto}} + (1 - p_{\mathrm{sto}})/2`$, lower limit 1 and
+shape $`f_{\mathrm{shape,sto}}`$. It is 0 when that compartment is at or below wilting
+point. Roots do not deepen before germination or after the canopy has died, and they
+never retreat.
 
 ## 3. Soil discretisation
 
@@ -519,8 +544,8 @@ extracted.
 ```
 
 with $`WP^*`$ in g m$`^{-2}`$, $`f_{\mathrm{fert}} = 1 - s_{\mathrm{fert}}`$ for a fertility
-stress $`s_{\mathrm{fert}} \in [0,1]`$, and $`f_{\mathrm{yield},t}`$ equal to the crop's
-yield-formation WP factor after the onset of flowering and 1 before.
+stress $`s_{\mathrm{fert}} \in [0,1]`$, and $`f_{\mathrm{yield},t}`$ the yield-formation
+factor of Eq. (27c).
 
 ### 9.2 Atmospheric CO₂
 
@@ -563,13 +588,48 @@ K_{\mathrm{pol},t} = \max\!\left(0,\; K_{\mathrm{pol},t-1} - \varphi_t\,(1 - K_{
 
 ### 9.4 Harvest index and yield
 
-The harvest index builds up linearly in thermal time from the start of flowering to
-maturity:
+The reference harvest index follows AquaCrop's logistic build-up, in percent, from
+the day flowering starts. Let $`t`$ be the thermal time since then,
+$`H = \mathrm{round}(100\,HI_0)`$, $`HI_{\mathrm{ini}} = 1`$ % and $`t_Y`$ the duration of
+yield formation in GDD (`YldForm`, or flowering to maturity when not given):
 
 ```math
-HI_t = HI_0\,K_{\mathrm{pol},t}\,\mathrm{clip}\!\left(\frac{GDD_t - GDD_{\mathrm{fl}}}{GDD_{\mathrm{mat}} - GDD_{\mathrm{fl}}},\,0,\,1\right),
+HI^{\circ}(t) = \frac{HI_{\mathrm{ini}}\,H}{HI_{\mathrm{ini}} + (H - HI_{\mathrm{ini}})\,e^{-HIGC\,t}} .
 \qquad\qquad (27)
 ```
+
+$`HIGC`$ is the smallest value in the series 0.002, 0.003, … for which
+$`HI^{\circ}(t_Y) > 0.98\,H`$. For grain crops the curve turns linear at $`t_{\mathrm{sw}}`$,
+the last whole GDD at which continuing with the current daily slope would not
+overshoot $`H`$ by $`t_Y`$. After that,
+
+```math
+HI^{\circ}(t) = HI^{\circ}(t_{\mathrm{sw}}) + \frac{H - HI^{\circ}(t_{\mathrm{sw}})}{t_Y - t_{\mathrm{sw}}}\,(t - t_{\mathrm{sw}}) .
+\qquad\qquad (27a)
+```
+
+Root and tuber crops stay on Eq. (27) and jump to $`H`$ once $`HI^{\circ} \ge 0.9799\,H`$.
+In both cases $`HI^{\circ} \le H`$. Values up to $`HI_{\mathrm{ini}} + 0.4`$ count as 0,
+and values within 0.4 of $`H`$ count as $`H`$. If the canopy has declined to
+$`CC \le 5`$ % (or to $`1.1\,CC_0`$ when $`CC_0 > 5`$ %) during yield formation, the
+harvest index is frozen at its rounded value of that day:
+
+```math
+HI_t = \frac{\min\!\left(HI^{\circ}(t),\, HI_{\mathrm{final}}\right)}{100}\,K_{\mathrm{pol},t} .
+\qquad\qquad (27b)
+```
+
+Over the lag phase of yield formation the water productivity moves towards the
+crop's yield-formation factor $`f_{\mathrm{WPy}}`$:
+
+```math
+f_{\mathrm{yield},t} = 1 - (1 - f_{\mathrm{WPy}})\,f_{\mathrm{sw},t},
+\qquad\qquad (27c)
+```
+
+where $`f_{\mathrm{sw}} = \mathrm{round}(100\,t/t_{\mathrm{sw}})/100`$ (1 after $`t_{\mathrm{sw}}`$)
+for determinate crops, and $`\min(1,\, 3t/t_Y)`$ otherwise. Before the harvest index
+starts, $`f_{\mathrm{yield}} = 1`$.
 
 and dry yield at the end of the season ($`N`$ = maturity or last simulated day) is
 
@@ -611,10 +671,13 @@ and are the first candidates for revision during benchmarking:
 - The infiltration of a day is routed in a single drainage cascade, limited by
   $`K_{\mathrm{sat}}`$ at the surface, rather than AquaCrop's compartment-by-compartment
   infiltration with surface storage.
-- No aeration stress, no temperature stress on biomass ($`K_{s,b}`$), and no
-  water-stress effects on the harvest index beyond those acting through biomass.
-- The harvest index builds up linearly (no logistic lag phase); pollination
-  failure is driven by heat only.
+- No aeration stress and no temperature stress on biomass ($`K_{s,b}`$).
+- Root water uptake uses the fixed 40-30-20-10 sink of Eq. (20) rather than
+  AquaCrop's compartment-wise extraction limited by the water content of each
+  compartment.
+- No water-stress adjustment of the harvest index (AquaCrop's effects of stress
+  before flowering, during yield formation on leaf growth and on stomata), and
+  pollination failure is driven by heat only.
 - Soil fertility stress scales $`WP^{*}`$ only (no effect on $`CC_x`$, $`CGC`$ or
   canopy decline).
 - The soil profile is uniform: layered soils must be represented by one set of

@@ -4,6 +4,7 @@ Skipped automatically when Node.js is not installed. Extracts the code between t
 ``BEGIN OAC ENGINE`` / ``END OAC ENGINE`` markers and runs it with ``node``.
 """
 
+import dataclasses
 import json
 import os
 import shutil
@@ -35,6 +36,11 @@ CASES = [
      "window": [30, 70], "heat": 2.0, "mulch": 0.0, "co2": 420.0, "init": 0.6, "fw": 0.4},
     {"crop": "maize", "soil": "sandy_loam", "irrigation": "rainfed", "seed": 21, "rain": 0.0, "temp": 0.0,
      "window": [0, 45], "heat": 0.0, "mulch": 0.0, "co2": 420.0, "init": 0.1},
+    # tuber-type, indeterminate crop with a short yield-formation phase and a steep root curve
+    {"crop": "wheat", "soil": "silt_loam", "irrigation": "rainfed", "seed": 13, "rain": -0.4, "temp": 0.5,
+     "window": [40, 75], "heat": 0.0, "mulch": 0.0, "co2": 420.0, "init": 0.5,
+     "crop_over": {"tuber": True, "determinate": False, "gdd_yield_formation": 600.0, "root_shape": 1.3,
+                   "wp_yield_factor": 0.9}},
 ]
 
 KEYS = ["precip", "eto", "irrigation", "runoff", "deep_percolation", "evaporation", "transpiration",
@@ -49,6 +55,7 @@ const out = cases.map(c => {
   const e = new OAC.Engine({crop: c.crop, soil: c.soil, co2_ppm: c.co2, initial_rel_wc: c.init,
     initial_theta: c.theta || null, management: {irrigation: c.irrigation, mulch_cover: c.mulch,
       wetted_fraction: c.fw == null ? 1.0 : c.fw}});
+  if (c.crop_over) Object.assign(e.crop, c.crop_over);
   return e.simulate(w).daily;
 });
 process.stdout.write(JSON.stringify(out));
@@ -86,6 +93,8 @@ class TestJsPythonParity(unittest.TestCase):
                                                        wetted_fraction=case.get("fw", 1.0)),
                                      co2_ppm=case["co2"], initial_rel_wc=case["init"],
                                      initial_theta=case.get("theta"))
+            if case.get("crop_over"):
+                eng.crop = dataclasses.replace(eng.crop, **case["crop_over"])
             py_daily = eng.simulate(w).daily
             self.assertEqual(len(js_daily), len(py_daily))
             for d_js, d_py in zip(js_daily, py_daily):

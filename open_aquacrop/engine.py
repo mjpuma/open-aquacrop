@@ -57,6 +57,12 @@ MULCH_ALPHA: float = 0.50
 KEX: float = 1.10
 #: Decline factor f_K of the Stage-2 falling-rate evaporation curve.
 EVAP_DECLINE_FK: float = 4.0
+#: Depth at which root deepening starts, as a fraction of Z_min (AquaCrop RootPercentZmin).
+ROOT_ZINI_FRACTION: float = 0.70
+#: Shape factor of the exponential effect of Tr/Tr,pot on root deepening (KsShapeFactorRoot).
+ROOT_KS_SHAPE: float = -6.0
+#: Canopy cover (%) below which a dying canopy stops the HI build-up (AquaCrop PercCCxHIfinal).
+HI_FINAL_CC_PCT: float = 5.0
 #: Water content of the top Z_min, as a fraction of its TAW, that a sown crop needs to
 #: germinate (AquaCrop TAWGermination = 20 %).
 GERMINATION_TAW_FRACTION: float = 0.20
@@ -139,6 +145,9 @@ class CropParams:
     p_eto_adjust: bool = True  # adjust p thresholds to daily ETo (AquaCrop default), Eq. (12b)
     kc_decline_pct: float = 11.0  # cumulative ageing decline of KcTr,x at maturity, % (AquaCrop v7), Eq. (19a)
     eto_dormancy_mm: float = 50.0  # sum of ETo a dormant (CC0) canopy survives before wilting, Eq. (17c)
+    root_shape: float = 1.5  # shape factor of root deepening (AquaCrop fshape_r), Eq. (3)
+    gdd_yield_formation: Optional[float] = None  # HI build-up from flowering to HI0, GDD (None: to maturity), Eq. (27)
+    tuber: bool = False  # root/tuber crop: HI follows the logistic curve to HI0 (no linear phase), Eq. (27)
     sown: bool = True  # sown from seed: germination waits for a moist enough seedbed, Eq. (2b)
     determinate: bool = True  # canopy stops expanding at mid-flowering (determinate grain crop), Eq. (16a)
     cc_evap_late_pct: float = 50.0  # effect of a withered canopy on soil evaporation, % (CCEffectEvapLate), Eq. (21a)
@@ -496,6 +505,74 @@ def gdd_final_canopy(c: "CropParams") -> float:
     return c.gdd_senescence
 
 
+def hi_buildup_parameters(hi_max_pct: int, gdd_yield_formation: float) -> Tuple[float, float, int, float]:
+    """AquaCrop HI build-up curve for HI0 (%) reached ``gdd_yield_formation`` GDD after flowering.
+
+    Returns (dHI/dt, HIGC, t_switch, dHI/dt of the linear phase). HIGC is the smallest
+    logistic growth coefficient, in steps of 0.001, that brings HI within 2 % of HI0 by the
+    end of yield formation (HarvestIndexGrowthCoefficient); t_switch is the last whole GDD
+    at which continuing linearly with the current slope would not overshoot HI0
+    (GetDaySwitchToLinear). Eq. (27).
+    """
+    hi_o = 1.0
+    hi_max = float(hi_max_pct)
+    dhidt = hi_max / gdd_yield_formation
+    if hi_max <= hi_o:
+        return dhidt, 0.0, 0, 0.0
+    t = hi_max / dhidt
+    higc = 0.002
+    hi_var = hi_o * hi_max / (hi_o + (hi_max - hi_o) * math.exp(-higc * t))
+    while hi_var <= 0.98 * hi_max:
+        higc += 0.001
+        hi_var = hi_o * hi_max / (hi_o + (hi_max - hi_o) * math.exp(-higc * t))
+    if hi_var >= hi_max:
+        higc -= 0.001
+    t_max = int(round(hi_max / dhidt))
+    ti, hi_m1 = 0, hi_o
+    if t_max > 0:
+        while True:
+            ti += 1
+            hi_i = hi_o * hi_max / (hi_o + (hi_max - hi_o) * math.exp(-higc * ti))
+            hi_final = hi_i + (t_max - ti) * (hi_i - hi_m1)
+            hi_m1 = hi_i
+            if hi_final > hi_max or ti >= t_max:
+                break
+        t_switch = ti - 1
+    else:
+        t_switch = 0
+    hi_i = hi_o * hi_max / (hi_o + (hi_max - hi_o) * math.exp(-higc * t_switch)) if t_switch > 0 else 0.0
+    higc_lin = (hi_max - hi_i) / (t_max - t_switch) if t_max > t_switch else 0.0
+    return dhidt, higc, t_switch, higc_lin
+
+
+def harvest_index_day(t: float, hi_max_pct: int, higc: float, t_switch: int, higc_lin: float,
+                      tuber: bool) -> Tuple[float, float]:
+    """Reference harvest index (%) ``t`` GDD after the onset of flowering, and the fraction of
+    the lag phase completed (AquaCrop HarvestIndexDay). Eq. (27)."""
+    hi_o = 1.0
+    hi_max = float(hi_max_pct)
+    if t <= 0.0:
+        return 0.0, 0.0
+    if t < t_switch:
+        lag = round(100.0 * t / t_switch) / 100.0
+        hi = hi_o * hi_max / (hi_o + (hi_max - hi_o) * math.exp(-higc * t))
+    else:
+        lag = 1.0
+        if tuber:
+            hi = hi_o * hi_max / (hi_o + (hi_max - hi_o) * math.exp(-higc * t))
+            if hi >= 0.9799 * hi_max:
+                hi = hi_max
+        else:
+            hi = hi_o * hi_max / (hi_o + (hi_max - hi_o) * math.exp(-higc * t_switch))
+            hi += higc_lin * (t - t_switch)
+    hi = min(hi, hi_max)
+    if hi <= hi_o + 0.4:
+        hi = 0.0
+    if hi_max - hi < 0.4:
+        hi = hi_max
+    return hi, lag
+
+
 def natural_senescence_cc(cc_start: float, cdc: float, ccx: float, gdd_since_sen: float) -> float:
     """Late-season canopy decline (AquaCrop v7). Eq. (17a).
 
@@ -806,13 +883,61 @@ class OpenAquaCropEngine:
         return int(round(100.0 * x / (w_sat - (w_fc - s.rew_mm))))
 
     def root_depth(self, gdd: float) -> float:
-        """Linear root deepening between emergence and max-root GDD. Eq. (3)."""
+        """Unstressed rooting depth after ``gdd`` GDD from sowing (AquaCrop). Eq. (3)."""
         c = self.crop
-        z0 = min(c.z_root_min, self.z_root_max)
-        if gdd <= c.gdd_emergence:
-            return z0
-        frac = _clamp((gdd - c.gdd_emergence) / max(1e-9, c.gdd_max_root - c.gdd_emergence), 0.0, 1.0)
-        return z0 + (self.z_root_max - z0) * frac
+        if c.z_root_min >= c.z_root_max or gdd >= c.gdd_max_root:
+            return min(c.z_root_max, self.z_root_max)
+        z_ini = ROOT_ZINI_FRACTION * c.z_root_min
+        t0 = c.gdd_emergence / 2.0
+        if c.gdd_max_root <= t0:
+            zr = z_ini + (c.z_root_max - z_ini) * max(0.0, gdd) / c.gdd_max_root
+        elif gdd <= t0:
+            zr = z_ini
+        else:
+            shape = int(round(10.0 * c.root_shape))
+            zr = z_ini + (c.z_root_max - z_ini) * ((gdd - t0) / (c.gdd_max_root - t0)) ** (10.0 / shape)
+        return min(max(zr, c.z_root_min), self.z_root_max)
+
+    def _root_clock(self, zr: float) -> float:
+        """GDD at which the unstressed curve of Eq. (3) reaches ``zr`` (its inverse)."""
+        c = self.crop
+        z_ini = ROOT_ZINI_FRACTION * c.z_root_min
+        t0 = c.gdd_emergence / 2.0
+        shape = int(round(10.0 * c.root_shape))
+        zf = ((zr - z_ini) / (c.z_root_max - z_ini)) ** (shape / 10.0)
+        return zf * (c.gdd_max_root - t0) + t0
+
+    def deepen_roots(self, zr_prev: float, gdd: float, dgdd: float, theta: Sequence[float],
+                     tr_ratio: Optional[float]) -> float:
+        """Root deepening of one day under stress (AquaCrop AdjustedRootingDepth). Eq. (3b).
+
+        The root clock restarts from the time at which the unstressed curve reaches
+        yesterday's depth; the increment is reduced by yesterday's Tr/Tr,pot and by a dry
+        soil at the root front, and roots never retreat."""
+        c = self.crop
+        z_ini = ROOT_ZINI_FRACTION * c.z_root_min
+        t_prev, t_now = gdd - dgdd, gdd
+        if c.z_root_min < c.z_root_max and zr_prev > z_ini:
+            t_zmin = c.gdd_emergence
+            if c.gdd_max_root > c.gdd_emergence / 2.0:
+                t_zmin = self._root_clock(c.z_root_min)
+            if gdd > t_zmin:
+                t_prev = self._root_clock(zr_prev)
+                t_now = min(t_prev + dgdd, gdd)
+        dz = self.root_depth(t_now) - self.root_depth(t_prev)
+        if tr_ratio is not None and tr_ratio < 1.0:
+            dz *= (math.exp(tr_ratio * ROOT_KS_SHAPE) - 1.0) / (math.exp(ROOT_KS_SHAPE) - 1.0)
+        if dz > 0.001:
+            s = self.soil
+            p_zexp = c.p_sto_upper + (1.0 - c.p_sto_upper) / 2.0
+            l = min(self.n - 1, max(0, int(math.ceil((zr_prev + dz) / self.dz - 1e-9)) - 1))
+            taw_l = s.theta_fc - s.theta_pwp
+            if theta[l] < s.theta_fc - p_zexp * taw_l:
+                if theta[l] <= s.theta_pwp:
+                    dz = 0.0
+                else:
+                    dz *= water_stress_coefficient((s.theta_fc - theta[l]) / taw_l, p_zexp, 1.0, c.f_shape_sto)
+        return max(zr_prev, zr_prev + dz)
 
     def _root_zone(self, theta: Sequence[float], zr: float) -> Tuple[float, float]:
         """Total available water TAW and depletion Dr (mm) in the root zone. Eqs. (10)-(11)."""
@@ -889,7 +1014,15 @@ class OpenAquaCropEngine:
         evap_limit_on = False  # water-stress senescence has occurred: withered canopy limits E_pot
         prev_evap = 0.0
         prev_et_pot = 0.0
+        zr_prev: Optional[float] = None  # rooting depth of the previous day
+        prev_tr = prev_tr_pot = 0.0  # transpiration and its potential, previous day
         fl_start = c.gdd_flowering
+        hi_max_pct = int(round(100.0 * c.hi0))
+        gdd_yf = c.gdd_yield_formation if c.gdd_yield_formation else c.gdd_maturity - c.gdd_flowering
+        gdd_yf = float(max(1, int(round(gdd_yf))))
+        _, higc, t_switch, higc_lin = hi_buildup_parameters(hi_max_pct, gdd_yf)
+        hi_final_pct = float(hi_max_pct)  # HI0 unless the canopy dies during yield formation
+        gdd_at_flowering: Optional[float] = None
         fl_end = c.gdd_flowering + c.gdd_flowering_duration
 
         tot = {"precip": 0.0, "irrigation": 0.0, "runoff": 0.0, "deep_percolation": 0.0,
@@ -916,7 +1049,13 @@ class OpenAquaCropEngine:
                     cc = c.cc0
                     ccx_act = c.cc0
                     protected = True
-            zr = self.root_depth(gdd)
+            if zr_prev is None:
+                zr = self.root_depth(gdd)
+            elif crop_active and germinated and not canopy_dead:
+                tr_ratio = prev_tr / prev_tr_pot if prev_tr_pot > 0.0 else None
+                zr = self.deepen_roots(zr_prev, gdd, dgdd, theta, tr_ratio)
+            else:
+                zr = zr_prev
 
             # 2. Irrigation decision (start-of-day state) -----------------------------
             irr = 0.0
@@ -1162,8 +1301,27 @@ class OpenAquaCropEngine:
             # 9. Biomass, pollination and harvest index -------------------------------------
             ks_heat = 1.0
             if emerged and crop_active:
-                in_yield_phase = gdd > fl_start
-                f_yield = c.wp_yield_factor if in_yield_phase else 1.0
+                # reference HI of the day (logistic build-up after flowering), Eq. (27)
+                if gdd_at_flowering is None and gdd >= fl_start:
+                    gdd_at_flowering = gdd
+                t_hi = gdd - gdd_at_flowering if gdd_at_flowering is not None else -1.0
+                hi_day, lag = harvest_index_day(t_hi, hi_max_pct, higc, t_switch, higc_lin, c.tuber)
+                if t_hi > 0.0:
+                    cc_thr = HI_FINAL_CC_PCT
+                    if 100.0 * c.cc0 > HI_FINAL_CC_PCT:
+                        cc_thr = 100.0 * 1.1 * c.cc0
+                    if (hi_final_pct == hi_max_pct and t_hi <= gdd_yf and cc <= cc_thr / 100.0
+                            and ccx_act > 0.0 and cc < ccx_act):
+                        hi_final_pct = float(round(hi_day))
+                    hi_day = min(hi_day, hi_final_pct)
+                # WP* declines towards f_yield over the lag phase of yield formation, Eq. (27c)
+                f_yield = 1.0
+                if hi_day > 0.0:
+                    if c.determinate:
+                        f_switch = lag
+                    else:
+                        f_switch = min(1.0, t_hi / (gdd_yf / 3.0))
+                    f_yield = 1.0 - (1.0 - c.wp_yield_factor) * f_switch
                 if transp > 0.0 and w.eto > 0.0:
                     biomass += c.wp_star * f_co2 * (transp / w.eto) * f_fert * f_yield
                 overlap = max(0.0, min(gdd, fl_end) - max(gdd_prev, fl_start))
@@ -1172,8 +1330,7 @@ class OpenAquaCropEngine:
                     if ks_heat < 1.0:
                         heat_days += 1
                     k_pol = max(0.0, k_pol - (overlap / c.gdd_flowering_duration) * (1.0 - ks_heat))
-                hi_frac = _clamp((gdd - fl_start) / max(1e-9, c.gdd_maturity - fl_start), 0.0, 1.0)
-                hi = c.hi0 * k_pol * hi_frac
+                hi = hi_day / 100.0 * k_pol
                 active_days += 1
                 stress_sto_sum += ks_sto
                 if gdd >= c.gdd_maturity:
@@ -1181,6 +1338,7 @@ class OpenAquaCropEngine:
                     maturity_day = w.day
 
             prev_et_pot = (w.eto * kc_tr * cc_star * f_sen_tr + e_pot) if crop_active else 0.0
+            prev_tr, prev_tr_pot, zr_prev = transp, tr_pot, zr
 
             # 10. Mass balance -------------------------------------------------------------------
             s1 = self.storage(theta)
@@ -1315,6 +1473,6 @@ __all__ = [
     "natural_senescence_cc", "early_senescence_cc", "kc_tr_adjusted", "gdd_to_full_canopy", "cold_stress_coefficient",
     "salinity_stress_coefficient", "heat_pollination_coefficient", "co2_wp_factor",
     "micro_advection_cc", "drainage_tau", "curve_number_runoff", "cn_wetness_weights", "soil_evaporation_kr",
-    "potential_evaporation",
+    "potential_evaporation", "hi_buildup_parameters", "harvest_index_day",
     "SimulationResult", "OpenAquaCropEngine",
 ]

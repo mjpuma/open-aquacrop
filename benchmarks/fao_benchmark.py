@@ -122,6 +122,9 @@ def fao_crop_to_params(d: Mapping[str, Any], name: str, region: str,
         cc_evap_late_pct=float(d.get("CCEffectEvapLate", 50.0)),
         # AquaCrop links canopy expansion to flowering only for determinate grain crops
         sown=int(d.get("PlantMethod", 1)) == 1,
+        root_shape=float(d.get("fshape_r", 1.5)),
+        gdd_yield_formation=float(d["YldForm"]) if d.get("YldForm", 0) > 0 else None,
+        tuber=int(d.get("CropType", 0)) == 2,
         determinate=int(d.get("CropType", 0)) == 3 and int(d.get("Determinant", 0)) == 1,
     )
 
@@ -282,12 +285,12 @@ def metrics(sim: Sequence[float], obs: Sequence[float]) -> Dict[str, Optional[fl
 #: Structural differences that affect each case. Kept with the cases so the report
 #: states them next to the numbers.
 COMMON_GAPS = [
-    "HI build-up runs linearly from HIstart to maturity; AquaCrop uses a logistic build-up "
-    "over the yield-formation period (YldForm GDD) and caps HI at HI0 once reached.",
     "No water-stress adjustment of HI (dHI_pre, a_HI, b_HI) and no cold-stress "
     "pollination failure (Tmin_up/Tmin_lo).",
-    "Root deepening is linear in GDD; AquaCrop uses the shape factor fshape_r and the "
-    "maximum root water extraction SxTop/SxBot rather than a fixed 40-30-20-10 pattern.",
+    "Root water uptake uses a fixed 40-30-20-10 sink and moves any shortfall to other "
+    "compartments; AquaCrop extracts compartment by compartment, limited by each "
+    "compartment's water content and SxTop/SxBot. This drains the top soil after rain and "
+    "is the main cause of the remaining mid-season canopy collapse in Champion maize.",
     "Infiltration is limited at the surface by Ksat in a single cascade; AquaCrop infiltrates compartment by compartment.",
     "No aeration (waterlogging) stress.",
     "Layered soils are replaced by one thickness-weighted uniform soil (harmonic-mean Ksat).",
@@ -539,6 +542,7 @@ def ottawa_crop_from_cro(path: str) -> Tuple[Dict[str, Any], CropParams]:
         "GDD_up": g("Minimum growing degrees required for full crop transpiration"),
         "Tmax_up": g("Maximum air temperature above which pollination starts to fail"),
         "Tmax_lo": 45.0, "PolHeatStress": 0, "TrColdStress": 1,
+        "fshape_r": g("Shape factor describing root zone expansion") / 10.0,
         "CCEffectEvapLate": g("Effect of canopy cover in reducing soil evaporation in late season"),
     }
     crop = fao_crop_to_params(d, "alfalfa_ottawa", "Ottawa (AquaCrop v7.3 test case)", "C3")

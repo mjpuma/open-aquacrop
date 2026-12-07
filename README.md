@@ -41,11 +41,11 @@ tool-calling engine.
 | Component | Implementation |
 |---|---|
 | Soil water | 10 equal compartments; USDA-SCS curve-number runoff with antecedent-moisture adjustment; exponential gravity drainage with $`\tau = 0.0866\,K_{sat}^{0.35}`$; deep percolation |
-| Phenology | Thermal time (FAO-66 Method 3) with $`T_{base}`$ / $`T_{upper}`$; linear root deepening |
+| Phenology | Thermal time (FAO-66 Method 3) with $`T_{base}`$ / $`T_{upper}`$; AquaCrop germination check and power-law root deepening |
 | Canopy | Exponential and logistic growth, stress-accelerated senescence (Steduto et al., 2009) |
 | Stress | $`K_{s,exp}`$, $`K_{s,sto}`$, $`K_{s,sen}`$ (Hsiao et al., 2009 shape curves), cold transpiration stress, salinity ($`EC_e`$) osmotic stress, heat-induced pollination failure |
 | ET partitioning | Micro-advection $`CC^*`$; transpiration with 40-30-20-10 root uptake; Stage 1 / Stage 2 soil evaporation with mulch ($`\alpha_m = 0.5`$) and wetted fraction |
-| Growth and yield | $`ET_o`$- and CO₂-normalised water productivity $`WP^*`$ (CO₂ response after Vanuytrecht et al.); harvest index build-up; $`Y = B \cdot HI`$ |
+| Growth and yield | $`ET_o`$- and CO₂-normalised water productivity $`WP^*`$ (CO₂ response after Vanuytrecht et al.); logistic harvest-index build-up; $`Y = B \cdot HI`$ |
 | Management | `rainfed`, `net_requirement`, `deficit_50` irrigation; mulch; wetted fraction; soil fertility; salinity |
 | Coupling | `simulate_shock_scenario()` emits JSON-serialisable `fsc-shock-v1` records |
 | Verification | Daily mass-balance closure < 1e-6 mm and $`0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}`$ asserted for every preset combination; JS/Python parity test |
@@ -176,10 +176,10 @@ AGENTS.md                    physical invariants for AI coding agents
 | Compartment bounds $`0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}`$ | Verified by unit tests |
 | Python / JavaScript parity | Verified by unit test (when Node.js is available) |
 | Benchmark harness vs official FAO AquaCrop output ([`benchmarks/`](benchmarks/README.md)) | Added: runs and reports, agreement not yet achieved |
-| Benchmark: Tunis wheat, FAO Training Handbook Ex. 7.1-7.6 (AquaCrop 6.1, 22-23 seasons each) | Phenology and forcing match; yield bias +5 % to +21 % ([results](benchmarks/RESULTS.md)) |
-| Benchmark: Brussels potato, Ex. 9.1 (AquaCrop 6.1, 30 seasons) | Yield bias −1 %, NSE 0.91 ([results](benchmarks/RESULTS.md)) |
+| Benchmark: Tunis wheat, FAO Training Handbook Ex. 7.1-7.6 (AquaCrop 6.1, 22-23 seasons each) | Phenology and forcing match; yield bias +4 % to +12 % ([results](benchmarks/RESULTS.md)) |
+| Benchmark: Brussels potato, Ex. 9.1 (AquaCrop 6.1, 30 seasons) | Yield bias −2 %, NSE 0.91 ([results](benchmarks/RESULTS.md)) |
 | Benchmark: Ottawa alfalfa, daily (AquaCrop v7.3 reference test case) | Canopy cover too high (soil fertility not represented) ([results](benchmarks/RESULTS.md)) |
-| Benchmark: daily runs of the official AquaCrop v7 build (Tunis wheat ×3, Champion maize, Hyderabad sorghum) | Canopy cover NSE 0.84-1.00 (0.65 on the layered soil); yield within ±7 % except the dry-start (+18 %) and layered-soil (+30 %) cases ([results](benchmarks/RESULTS.md)) |
+| Benchmark: daily runs of the official AquaCrop v7 build (Tunis wheat ×3, Champion maize, Hyderabad sorghum) | Canopy cover NSE 0.83-1.00 (0.92 on the layered soil); yield within ±8 % except maize (−12 %) and the layered soil (+21 %) ([results](benchmarks/RESULTS.md)) |
 | Groundwater capillary rise, ponding/bunds, salt transport | Not implemented |
 
 The benchmarks show structural gaps that are listed in
