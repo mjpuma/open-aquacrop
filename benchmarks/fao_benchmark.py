@@ -287,7 +287,7 @@ COMMON_GAPS = [
     "Soil evaporation uses a fixed 0.15 m evaporating layer; AquaCrop expands the "
     "evaporating layer between 0.15 and 0.30 m in Stage 2 and applies a late-season "
     "canopy-shading adjustment.",
-    "Runoff uses the soil's CN without AquaCrop's wetness adjustment between CN I and CN III.",
+    "Infiltration is limited at the surface by Ksat in a single cascade; AquaCrop infiltrates compartment by compartment.",
     "No germination condition and no aeration (waterlogging) stress.",
     "Layered soils are replaced by one thickness-weighted uniform soil (harmonic-mean Ksat).",
     "Soil fertility stress scales WP only; AquaCrop also reduces CGC and CCx and adds a "

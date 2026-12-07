@@ -67,7 +67,9 @@ Z_CN_M: float = 0.30
 #: Fractions of root water uptake drawn from successive root-zone quarters (top -> bottom).
 ROOT_SINK_WEIGHTS: Tuple[float, float, float, float] = (0.40, 0.30, 0.20, 0.10)
 #: USDA-SCS initial abstraction ratio Ia = lambda * S.
-CN_LAMBDA: float = 0.20
+CN_LAMBDA: float = 0.05
+#: Rain (mm) at or below which AquaCrop computes no runoff.
+RUNOFF_MIN_RAIN_MM: float = 0.1
 #: Shape factor of the cold transpiration stress curve.
 COLD_SHAPE: float = 3.0
 #: CO2 response coefficients (Vanuytrecht et al., 2012; Raes et al., 2009 Ref. Manual).
@@ -560,22 +562,40 @@ def drainage_tau(ksat_mm_day: float) -> float:
 
 
 def curve_number_runoff(precip: float, cn_ii: float, w_rel_top: float) -> float:
-    """USDA-SCS runoff with antecedent-moisture-adjusted CN. Eqs. (6)-(8)."""
-    if precip <= 0.0:
+    """AquaCrop curve-number runoff with antecedent-moisture correction. Eqs. (6)-(8).
+
+    CN_I and CN_III follow AquaCrop's polynomials in CN_II (DetermineCNIandIII); the
+    day's CN is interpolated linearly between them by the weighted relative wetness
+    of the top 0.30 m and rounded to an integer; the initial abstraction is 5 % of S.
+    """
+    if precip <= RUNOFF_MIN_RAIN_MM:
         return 0.0
-    cn_i = cn_ii / (2.281 - 0.01281 * cn_ii)
-    cn_iii = cn_ii / (0.427 + 0.00573 * cn_ii)
+    cn2 = round(cn_ii)
+    cn1 = min(100, max(1, round(0.507 * cn2 - 0.00374 * cn2 ** 2 + 0.0000867 * cn2 ** 3)))
+    cn3 = min(100, max(1, round(2.33 * cn2 - 0.0209 * cn2 ** 2 + 0.000076 * cn2 ** 3)))
+    cn3 = max(cn3, cn2)
     w = _clamp(w_rel_top, 0.0, 1.0)
-    if w <= 0.5:
-        cn = cn_i + (cn_ii - cn_i) * (w / 0.5)
-    else:
-        cn = cn_ii + (cn_iii - cn_ii) * ((w - 0.5) / 0.5)
-    cn = _clamp(cn, 1.0, 100.0)
+    cn = _clamp(float(round(cn1 + (cn3 - cn1) * w)), 1.0, 100.0)
     s = 25400.0 / cn - 254.0
     ia = CN_LAMBDA * s
     if precip <= ia:
         return 0.0
     return (precip - ia) ** 2 / (precip - ia + s)
+
+
+def cn_wetness_weights(dz: float, n: int, depth: float = 0.30) -> list:
+    """AquaCrop weighting factors of the compartments in the top ``depth`` m for the
+    relative wetness used by the curve number: w(z) = 1.016 (1 - exp(-4.16 z / depth))."""
+    out, prev, cum = [], 0.0, 0.0
+    for _ in range(n):
+        if cum >= depth:
+            out.append(0.0)
+            continue
+        cum = min(cum + dz, depth)
+        wx = 1.016 * (1.0 - math.exp(-4.16 * cum / depth))
+        out.append(_clamp(wx - prev, 0.0, 1.0))
+        prev = wx
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -719,8 +739,7 @@ class OpenAquaCropEngine:
         ks_salt = salinity_stress_coefficient(m.ece_dsm, c.ece_lower, c.ece_upper)
         mulch_factor = 1.0 - MULCH_ALPHA * m.mulch_cover
         n_evap = max(1, sum(1 for l in range(n) if l * dz < Z_EVAP_M))
-        cn_weights = [self._overlap(l, 0.0, Z_CN_M) for l in range(n)]
-        cn_depth = sum(cn_weights)
+        cn_weights = cn_wetness_weights(dz, n, Z_CN_M)
 
         gdd = 0.0
         cc = 0.0
@@ -781,11 +800,9 @@ class OpenAquaCropEngine:
 
             # 3. Runoff (rain only) and infiltration -------------------------------------
             w_top = 0.0
-            if cn_depth > 0.0:
-                for l in range(n):
-                    if cn_weights[l] > 0.0:
-                        w_top += cn_weights[l] * (theta[l] - s.theta_pwp) / (s.theta_fc - s.theta_pwp)
-                w_top /= cn_depth
+            for l in range(n):
+                if cn_weights[l] > 0.0:
+                    w_top += cn_weights[l] * (max(theta[l], s.theta_pwp) - s.theta_pwp) / (s.theta_fc - s.theta_pwp)
             runoff = curve_number_runoff(w.precip, s.curve_number, w_top)
             infl = w.precip - runoff + irr
             if infl > s.ksat_mm_day:  # infiltration-excess runoff
@@ -1098,6 +1115,6 @@ __all__ = [
     "growing_degree_days", "water_stress_coefficient", "adjust_p_to_eto",
     "natural_senescence_cc", "early_senescence_cc", "kc_tr_adjusted", "gdd_to_full_canopy", "cold_stress_coefficient",
     "salinity_stress_coefficient", "heat_pollination_coefficient", "co2_wp_factor",
-    "micro_advection_cc", "drainage_tau", "curve_number_runoff",
+    "micro_advection_cc", "drainage_tau", "curve_number_runoff", "cn_wetness_weights",
     "SimulationResult", "OpenAquaCropEngine",
 ]

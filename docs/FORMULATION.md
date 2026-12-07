@@ -121,31 +121,32 @@ previous day's unstressed crop evapotranspiration.
 
 ### 5.1 Curve-number runoff with antecedent moisture
 
-The USDA-SCS curve number for average antecedent moisture, $`CN_{II}`$, is converted
-to dry ($`CN_I`$) and wet ($`CN_{III}`$) conditions (Hawkins-type approximations):
+Following AquaCrop, the curve number for average antecedent moisture,
+$`CN_{II}`$ (rounded to an integer), is converted to dry ($`CN_I`$) and wet
+($`CN_{III}`$) conditions with polynomials, each rounded to an integer and
+limited to $`[1, 100]`$, with $`CN_{III} \ge CN_{II}`$:
 
 ```math
-CN_I = \frac{CN_{II}}{2.281 - 0.01281\,CN_{II}}, \qquad
-CN_{III} = \frac{CN_{II}}{0.427 + 0.00573\,CN_{II}} .
+CN_I = 0.507\,CN_{II} - 0.00374\,CN_{II}^2 + 0.0000867\,CN_{II}^3, \qquad
+CN_{III} = 2.33\,CN_{II} - 0.0209\,CN_{II}^2 + 0.000076\,CN_{II}^3 .
 \qquad\qquad (6)
 ```
 
-The relative wetness of the top $`0.30`$ m,
-$`w_{\mathrm{top}} = \mathrm{clip}\!\big(\sum_l \lambda_l (\theta_l - \theta_{\mathrm{PWP}})/(\theta_{\mathrm{FC}} - \theta_{\mathrm{PWP}}) \,/\, \sum_l \lambda_l,\,0,1\big)`$,
-interpolates the curve number piecewise linearly:
+The relative wetness of the top $`D = 0.30`$ m weights each compartment by
+$`\omega_l = W(z_l) - W(z_{l-1})`$ with $`W(z) = 1.016\,(1 - e^{-4.16\,z/D})`$, where
+$`z_l`$ is the depth of the bottom of compartment $`l`$, capped at $`D`$:
+$`w_{\mathrm{top}} = \mathrm{clip}\!\big(\sum_l \omega_l (\max(\theta_l, \theta_{\mathrm{PWP}}) - \theta_{\mathrm{PWP}})/(\theta_{\mathrm{FC}} - \theta_{\mathrm{PWP}}),\,0,1\big)`$.
+The day's curve number is interpolated linearly and rounded to an integer:
 
 ```math
-CN_t = CN_I + (CN_{II} - CN_I)\,\frac{w_{\mathrm{top}}}{0.5}\qquad \text{for } w_{\mathrm{top}} \le 0.5
+CN_t = \mathrm{round}\big(CN_I + (CN_{III} - CN_I)\,w_{\mathrm{top}}\big)\qquad\qquad (7)
 ```
 
-```math
-CN_t = CN_{II} + (CN_{III} - CN_{II})\,\frac{w_{\mathrm{top}} - 0.5}{0.5}\qquad \text{for } w_{\mathrm{top}} > 0.5\qquad\qquad (7)
-```
-
-Runoff from rainfall $`P_t`$ is
+Runoff from rainfall $`P_t`$ is computed when $`P_t > 0.1`$ mm, with AquaCrop's
+initial abstraction of 5 % of $`S`$:
 
 ```math
-S_{\mathrm{CN}} = \frac{25400}{CN_t} - 254, \qquad I_a = 0.2\,S_{\mathrm{CN}}
+S_{\mathrm{CN}} = \frac{25400}{CN_t} - 254, \qquad I_a = 0.05\,S_{\mathrm{CN}}
 ```
 
 ```math
@@ -532,10 +533,9 @@ and are the first candidates for revision during benchmarking:
 - No capillary rise from a shallow groundwater table, no surface ponding or bunds
   (the rice preset is therefore an aerobic, non-ponded approximation), and no
   soil-salt transport; salinity is a constant root-zone $`EC_e`$.
-- Runoff uses the standard USDA-SCS initial abstraction $`I_a = 0.2\,S`$ with the
-  curve number of the soil, without AquaCrop's wetness adjustment between
-  $`CN_I`$ and $`CN_{III}`$; the infiltration of a day is routed in a single
-  drainage cascade. Benchmarks show too little runoff on low-CN soils.
+- The infiltration of a day is routed in a single drainage cascade, limited by
+  $`K_{\mathrm{sat}}`$ at the surface, rather than AquaCrop's compartment-by-compartment
+  infiltration with surface storage.
 - Soil evaporation uses a fixed evaporating layer and does not include
   AquaCrop's late-season adjustment of $`K_{ex}`$ for the sheltering effect of a
   dying canopy, so evaporation and the water content of the top 0.3 m drift late

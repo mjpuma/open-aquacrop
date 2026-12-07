@@ -146,7 +146,7 @@ var OAC = (function () {
   var VERSION = "0.1.0";
   var CO2_REF_PPM = 369.41, MULCH_ALPHA = 0.50, KEX = 1.10, EVAP_DECLINE_FK = 4.0;
   var Z_EVAP_M = 0.15, Z_CN_M = 0.30, Z_TOP_SWC_M = 0.10, ROOT_SINK_WEIGHTS = [0.40, 0.30, 0.20, 0.10];
-  var CN_LAMBDA = 0.20, COLD_SHAPE = 3.0, CO2_B_STED = 0.000138, CO2_B_FACE = 0.001165, CC_DEAD = 0.001;
+  var CN_LAMBDA = 0.05, RUNOFF_MIN_RAIN_MM = 0.1, COLD_SHAPE = 3.0, CO2_B_STED = 0.000138, CO2_B_FACE = 0.001165, CC_DEAD = 0.001;
   var FSC_SCHEMA = "fsc-shock-v1", VALIDATION_STATUS = "alpha-unverified-against-FAO-AquaCrop-v7";
 
   function crop(o) { return o; }
@@ -329,15 +329,28 @@ var OAC = (function () {
   }
   function microAdvectionCC(cc) { return clamp(1.72 * cc - cc * cc + 0.30 * Math.pow(cc, 3), 0.0, 1.0); }
   function drainageTau(ksat) { return clamp(0.0866 * Math.pow(ksat, 0.35), 0.0, 1.0); }
-  function curveNumberRunoff(p, cn2, wTop) {
-    if (p <= 0.0) return 0.0;
-    var cn1 = cn2 / (2.281 - 0.01281 * cn2), cn3 = cn2 / (0.427 + 0.00573 * cn2);
+  function curveNumberRunoff(p, cnII, wTop) {
+    if (p <= RUNOFF_MIN_RAIN_MM) return 0.0;
+    var cn2 = pyRound(cnII);
+    var cn1 = Math.min(100, Math.max(1, pyRound(0.507 * cn2 - 0.00374 * cn2 * cn2 + 0.0000867 * cn2 * cn2 * cn2)));
+    var cn3 = Math.min(100, Math.max(1, pyRound(2.33 * cn2 - 0.0209 * cn2 * cn2 + 0.000076 * cn2 * cn2 * cn2)));
+    cn3 = Math.max(cn3, cn2);
     var w = clamp(wTop, 0.0, 1.0);
-    var cn = w <= 0.5 ? cn1 + (cn2 - cn1) * (w / 0.5) : cn2 + (cn3 - cn2) * ((w - 0.5) / 0.5);
-    cn = clamp(cn, 1.0, 100.0);
+    var cn = clamp(pyRound(cn1 + (cn3 - cn1) * w), 1.0, 100.0);
     var s = 25400.0 / cn - 254.0, ia = CN_LAMBDA * s;
     if (p <= ia) return 0.0;
     return (p - ia) * (p - ia) / (p - ia + s);
+  }
+  function cnWetnessWeights(dz, n, depth) {
+    var out = [], prev = 0.0, cum = 0.0;
+    for (var i = 0; i < n; i++) {
+      if (cum >= depth) { out.push(0.0); continue; }
+      cum = Math.min(cum + dz, depth);
+      var wx = 1.016 * (1.0 - Math.exp(-4.16 * cum / depth));
+      out.push(clamp(wx - prev, 0.0, 1.0));
+      prev = wx;
+    }
+    return out;
   }
 
   // cfg: {crop, soil, management:{irrigation, net_irrigation_threshold, mulch_cover, wetted_fraction,
@@ -416,8 +429,7 @@ var OAC = (function () {
     var mulchFactor = 1.0 - MULCH_ALPHA * m.mulch_cover;
     var nEvap = 0; for (l = 0; l < n; l++) if (l * dz < Z_EVAP_M) nEvap++;
     nEvap = Math.max(1, nEvap);
-    var cnW = [], cnDepth = 0.0;
-    for (l = 0; l < n; l++) { cnW.push(this._overlap(l, 0.0, Z_CN_M)); cnDepth += cnW[l]; }
+    var cnW = cnWetnessWeights(dz, n, Z_CN_M);
 
     var gdd = 0.0, cc = 0.0, ccxAct = 0.0, biomass = 0.0, kPol = 1.0, hi = 0.0;
     var emerged = false, matured = false, canopyDead = false, maturityDay = null;
@@ -457,10 +469,7 @@ var OAC = (function () {
 
       // 3. runoff + infiltration
       var wTop = 0.0;
-      if (cnDepth > 0.0) {
-        for (l = 0; l < n; l++) if (cnW[l] > 0.0) wTop += cnW[l] * (theta[l] - s.theta_pwp) / (s.theta_fc - s.theta_pwp);
-        wTop /= cnDepth;
-      }
+      for (l = 0; l < n; l++) if (cnW[l] > 0.0) wTop += cnW[l] * (Math.max(theta[l], s.theta_pwp) - s.theta_pwp) / (s.theta_fc - s.theta_pwp);
       var runoff = curveNumberRunoff(w.precip, s.curve_number, wTop);
       var infl = w.precip - runoff + irr;
       if (infl > s.ksat_mm_day) { runoff += infl - s.ksat_mm_day; infl = s.ksat_mm_day; }
