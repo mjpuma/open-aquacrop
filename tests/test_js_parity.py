@@ -40,11 +40,21 @@ CASES = [
     {"crop": "wheat", "soil": "silt_loam", "irrigation": "rainfed", "seed": 13, "rain": -0.4, "temp": 0.5,
      "window": [40, 75], "heat": 0.0, "mulch": 0.0, "co2": 420.0, "init": 0.5,
      "crop_over": {"tuber": True, "determinate": False, "gdd_yield_formation": 600.0, "root_shape": 1.3,
-                   "wp_yield_factor": 0.9}},
+                   "wp_yield_factor": 0.9, "sx_top_q": 0.03, "sx_bot_q": 0.006, "hi_increase_pct": 4.0,
+                   "a_hi": 5.0, "b_hi": 3.0, "dhi_max_pct": 20.0}},
+    # determinate grain crop with all HI water-stress effects on, under a mid-season drought
+    {"crop": "maize", "soil": "sandy_loam", "irrigation": "rainfed", "seed": 8, "rain": -0.2, "temp": 1.0,
+     "window": [75, 95], "heat": 1.0, "mulch": 0.0, "co2": 420.0, "init": 0.7,
+     "crop_over": {"hi_increase_pct": 5.0, "a_hi": 7.0, "b_hi": 3.0, "dhi_max_pct": 15.0,
+                   "gdd_yield_formation": 750.0}},
+    {"crop": "maize", "soil": "sandy_loam", "irrigation": "rainfed", "seed": 4, "rain": -0.3, "temp": 1.0,
+     "window": [70, 100], "heat": 1.0, "mulch": 0.0, "co2": 420.0, "init": 0.8,
+     "crop_over": {"hi_increase_pct": 5.0, "a_hi": 7.0, "b_hi": 3.0, "dhi_max_pct": 15.0,
+                   "gdd_yield_formation": 750.0}},
 ]
 
 KEYS = ["precip", "eto", "irrigation", "runoff", "deep_percolation", "evaporation", "transpiration",
-        "gdd", "cc", "root_depth", "rz_rel_wc", "ks_sto", "k_pol", "biomass_t_ha", "yield_t_ha", "storage_mm"]
+        "gdd", "cc", "root_depth", "hi_water_factor", "rz_rel_wc", "ks_sto", "k_pol", "biomass_t_ha", "yield_t_ha", "storage_mm"]
 
 JS_DRIVER = r"""
 const OAC = require(process.argv[2]);

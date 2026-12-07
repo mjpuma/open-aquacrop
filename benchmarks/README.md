@@ -64,43 +64,42 @@ curve-number runoff with AquaCrop's CN I/III polynomials, and the two-stage soil
 evaporation with an expanding evaporating layer and the late-season canopy effect.
 They also include AquaCrop's canopy expansion (ending at mid-flowering for
 determinate crops, on a stretched curve after stress), the germination check for
-sown crops, the power-law root deepening with its stress reductions, and the
-logistic harvest-index build-up with the yield-formation WP switch.
+sown crops, the power-law root deepening with its stress reductions, the
+compartment-wise root water uptake (SxTop/SxBot), the logistic harvest-index
+build-up with the yield-formation WP switch, and the water-stress effects on HI
+(before flowering, leaf growth and stomata after flowering).
 See [`RESULTS.md`](RESULTS.md) for the current numbers.
 
 **What agrees.** Forcing and GDD phenology match the references exactly. Daily mass
 balance closes to ~1e-13 mm in every run. Against the daily v7 references, outside
-the layered-soil case, canopy cover has NSE 0.83-1.00, transpiration 0.92-0.99,
-profile soil water 0.98-0.99, soil evaporation 0.87-0.95 and root depth 1.00, and
-seasonal runoff is within 6 % except for maize (−34 %). Yield is within ±8 % for
-the Tunis wheat, Hyderabad sorghum and Brussels potato cases, including the
-v7 dry start.
+the layered-soil case, canopy cover has NSE 0.97-1.00, transpiration 0.97-0.99,
+biomass 0.99-1.00, profile soil water 0.98-0.99, top-soil water 0.88-0.98, soil
+evaporation 0.88-0.99 and root depth 1.00, and seasonal runoff is within 6 %.
+Seasonal yield bias is +3 % to +5 % in all five v7 cases (+2 % on the layered soil)
+and −6 % to +8 % against the AquaCrop 6.1 outputs.
 
-**Unexplained.** Runoff against the AquaCrop 6.1 seasonal outputs is +7 % to +43 %,
-and +340 % on the layered Tunis soil, although the same set-ups agree within 6 %
+**Unexplained.** Runoff against the AquaCrop 6.1 seasonal outputs is +9 % to +42 %,
+and +380 % on the layered Tunis soil, although the same set-ups agree within 6 %
 with the v7 runs. The cause (the 6.1 soil files or a change between versions) has
 not been found.
 
 **Remaining structural gaps, in order of impact.**
 
 1. **Layered soils.** The engine has one soil; the layered Tunis soil becomes a
-   thickness-weighted uniform soil. That case has the largest errors (yield +30 %,
-   top-soil water NSE −0.2).
-2. **Root water uptake.** The engine takes transpiration from a fixed 40-30-20-10
-   pattern and moves any shortfall to other compartments, so after rain it empties
-   the top soil. AquaCrop extracts compartment by compartment, limited by each
-   compartment's water content. In Champion maize this keeps the simulated stress
-   too high in dry mid-seasons: the canopy collapses in some years where AquaCrop's
-   holds, the harvest index then freezes, and yield is −12 % (HI −15 %).
-3. **HI water stress.** AquaCrop adjusts HI for stress before flowering and during
-   yield formation; the engine does not. This is the likely cause of the remaining
-   +11 % on the AquaCrop 6.1 dry-start case (Ex. 7.3).
-5. **Net irrigation**: the engine refills to field capacity whenever the threshold is
+   thickness-weighted uniform soil. Yield and transpiration are now close (+2 %, 0 %),
+   but top-soil water (NSE 0.45), drainage (none, against some in AquaCrop) and
+   soil evaporation (−12 %) still differ.
+2. **Pollination stress.** Pollination failure responds to heat only, with a linear
+   response; AquaCrop also counts water and cold stress during flowering and uses a
+   logistic temperature response.
+3. **Brussels potato (AquaCrop 6.1).** Since the root-uptake port, transpiration is
+   −6 % and yield −7 %. There is no daily reference for this case, so the cause is
+   not yet known.
+4. **Net irrigation**: the engine refills to field capacity whenever the threshold is
    crossed; AquaCrop adds only what holds the root zone at the threshold. Ex. 7.6
    still has about +30 % drainage.
-6. **Soil fertility**: AquaCrop's fertility stress also reduces CGC and CCx and adds a
+5. **Soil fertility**: AquaCrop's fertility stress also reduces CGC and CCx and adds a
    canopy decline; the engine scales WP only. Ottawa canopy cover is ~26 points
    too high for this reason.
-7. **Infiltration**: one Ksat-limited cascade, instead of AquaCrop's
-   compartment-by-compartment infiltration with surface storage; this likely
-   explains the remaining maize runoff gap.
+6. **Infiltration**: one Ksat-limited cascade, instead of AquaCrop's
+   compartment-by-compartment infiltration with surface storage.

@@ -98,6 +98,8 @@ def fao_crop_to_params(d: Mapping[str, Any], name: str, region: str,
     p_up3/fshape_w3        -> senescence stress
     GDD_up                 -> gdd_cold_upper (cold transpiration stress)
     Tmax_up, Tmax_lo       -> t_heat_crit, t_heat_lethal (only if PolHeatStress)
+    dHI_pre, a_HI, b_HI    -> hi_increase_pct, a_hi, b_hi (-9: no effect)
+    dHI0                   -> dhi_max_pct
     """
     heat = bool(d.get("PolHeatStress", 0)) and d.get("Flowering", 0) > 0
     return CropParams(
@@ -125,6 +127,11 @@ def fao_crop_to_params(d: Mapping[str, Any], name: str, region: str,
         root_shape=float(d.get("fshape_r", 1.5)),
         gdd_yield_formation=float(d["YldForm"]) if d.get("YldForm", 0) > 0 else None,
         tuber=int(d.get("CropType", 0)) == 2,
+        sx_top_q=float(d.get("SxTopQ", 0.048)), sx_bot_q=float(d.get("SxBotQ", 0.012)),
+        hi_increase_pct=max(0.0, float(d.get("dHI_pre", 0.0))),
+        a_hi=float(d["a_HI"]) if round(float(d.get("a_HI", -9))) != -9 else None,
+        b_hi=float(d["b_HI"]) if round(float(d.get("b_HI", -9))) != -9 else None,
+        dhi_max_pct=float(d["dHI0"]) if d.get("dHI0", -9) >= 0 else 15.0,
         determinate=int(d.get("CropType", 0)) == 3 and int(d.get("Determinant", 0)) == 1,
     )
 
@@ -285,12 +292,8 @@ def metrics(sim: Sequence[float], obs: Sequence[float]) -> Dict[str, Optional[fl
 #: Structural differences that affect each case. Kept with the cases so the report
 #: states them next to the numbers.
 COMMON_GAPS = [
-    "No water-stress adjustment of HI (dHI_pre, a_HI, b_HI) and no cold-stress "
-    "pollination failure (Tmin_up/Tmin_lo).",
-    "Root water uptake uses a fixed 40-30-20-10 sink and moves any shortfall to other "
-    "compartments; AquaCrop extracts compartment by compartment, limited by each "
-    "compartment's water content and SxTop/SxBot. This drains the top soil after rain and "
-    "is the main cause of the remaining mid-season canopy collapse in Champion maize.",
+    "Pollination failure responds to heat only (linear); AquaCrop also counts water and "
+    "cold stress (Tmin_up/Tmin_lo, p_pol) during flowering.",
     "Infiltration is limited at the surface by Ksat in a single cascade; AquaCrop infiltrates compartment by compartment.",
     "No aeration (waterlogging) stress.",
     "Layered soils are replaced by one thickness-weighted uniform soil (harmonic-mean Ksat).",
@@ -543,6 +546,8 @@ def ottawa_crop_from_cro(path: str) -> Tuple[Dict[str, Any], CropParams]:
         "Tmax_up": g("Maximum air temperature above which pollination starts to fail"),
         "Tmax_lo": 45.0, "PolHeatStress": 0, "TrColdStress": 1,
         "fshape_r": g("Shape factor describing root zone expansion") / 10.0,
+        "SxTopQ": g("Maximum root water extraction (m3water/m3soil.day) in top quarter of root zone"),
+        "SxBotQ": g("Maximum root water extraction (m3water/m3soil.day) in bottom quarter of root zone"),
         "CCEffectEvapLate": g("Effect of canopy cover in reducing soil evaporation in late season"),
     }
     crop = fao_crop_to_params(d, "alfalfa_ottawa", "Ottawa (AquaCrop v7.3 test case)", "C3")

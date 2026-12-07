@@ -81,8 +81,6 @@ EVAP_EXPAND_FRACTION: float = 0.40
 Z_TOP_SWC_M: float = 0.10
 #: Thickness of the topsoil layer used for the antecedent-moisture CN adjustment, m.
 Z_CN_M: float = 0.30
-#: Fractions of root water uptake drawn from successive root-zone quarters (top -> bottom).
-ROOT_SINK_WEIGHTS: Tuple[float, float, float, float] = (0.40, 0.30, 0.20, 0.10)
 #: USDA-SCS initial abstraction ratio Ia = lambda * S.
 CN_LAMBDA: float = 0.05
 #: Rain (mm) at or below which AquaCrop computes no runoff.
@@ -148,6 +146,12 @@ class CropParams:
     root_shape: float = 1.5  # shape factor of root deepening (AquaCrop fshape_r), Eq. (3)
     gdd_yield_formation: Optional[float] = None  # HI build-up from flowering to HI0, GDD (None: to maturity), Eq. (27)
     tuber: bool = False  # root/tuber crop: HI follows the logistic curve to HI0 (no linear phase), Eq. (27)
+    sx_top_q: float = 0.048  # max root water extraction, top quarter of the root zone, m3/m3/d (SxTopQ), Eq. (20)
+    sx_bot_q: float = 0.012  # max root water extraction, bottom quarter, m3/m3/d (SxBotQ), Eq. (20)
+    hi_increase_pct: float = 0.0  # possible HI increase from stress before flowering, % (AquaCrop dHI_pre), Eq. (27d)
+    a_hi: Optional[float] = None  # HI increase from restricted leaf growth after flowering (a_HI; None: off), Eq. (27e)
+    b_hi: Optional[float] = None  # HI decrease from stomatal closure during yield formation (b_HI; None: off), Eq. (27f)
+    dhi_max_pct: float = 0.0  # allowed total HI increase above HI0 by stress, % (AquaCrop dHI0), Eq. (27g)
     sown: bool = True  # sown from seed: germination waits for a moist enough seedbed, Eq. (2b)
     determinate: bool = True  # canopy stops expanding at mid-flowering (determinate grain crop), Eq. (16a)
     cc_evap_late_pct: float = 50.0  # effect of a withered canopy on soil evaporation, % (CCEffectEvapLate), Eq. (21a)
@@ -573,6 +577,75 @@ def harvest_index_day(t: float, hi_max_pct: int, higc: float, t_switch: int, hig
     return hi, lag
 
 
+def smax_top_bottom(sx_top_q: float, sx_bot_q: float) -> Tuple[float, float]:
+    """Maximum root water extraction at the top and bottom of the root zone from the
+    quarter values, so that a linear profile keeps the quarter means (AquaCrop
+    DeriveSmaxTopBottom). Eq. (20a)."""
+    v1, v2 = sx_top_q, sx_bot_q
+    if abs(v1 - v2) < 1e-6:
+        return v1, v2
+    if sx_top_q < sx_bot_q:
+        v1, v2 = sx_bot_q, sx_top_q
+    x = 3.0 * v2 / (v1 - v2)
+    if x < 0.5:
+        v11, v22 = (4.0 / 3.5) * v1, 0.0
+    else:
+        v11, v22 = (x + 3.5) * v1 / (x + 3.0), (x - 0.5) * v2 / x
+    return (v11, v22) if sx_top_q > sx_bot_q else (v22, v11)
+
+
+def _ks_linear(d_rel: float, p_up: float) -> float:
+    """AquaCrop KsAny with shape factor 0 (a near-straight line from p_up to 1)."""
+    if 1.0 - p_up < 0.0001:
+        p_up = 1.0 - 0.0001
+    x = (d_rel - p_up) / (1.0 - p_up)
+    if x <= 1.2e-7:
+        return 1.0
+    if x >= 1.0:
+        return 0.0
+    return _clamp(1.0 - (math.exp(0.01 * x) - 1.0) / (math.exp(0.01) - 1.0), 0.0, 1.0)
+
+
+def hi_multiplier_before_flowering(ratio_bm: float, hi_increase_pct: float) -> float:
+    """HI multiplier for stress before flowering (AquaCrop BMRange/HImultiplier). Eq. (27d).
+
+    ``ratio_bm`` is the biomass at flowering relative to its potential without water
+    stress. Within a range below 1 that grows with ``hi_increase_pct`` the multiplier
+    rises along a sine arc to 1 + dHI_pre/100 and falls back to 1 at ratio_bm = 1.
+    """
+    if hi_increase_pct <= 0.0:
+        return 1.0
+    rng = min(1.0, (math.log(hi_increase_pct) / 0.0562) / 100.0)
+    r_ini, r_end = 1.0 - rng, 1.0
+    r_max = r_ini + (2.0 / 3.0) * (r_end - r_ini)
+    if ratio_bm <= r_ini or ratio_bm > r_end:
+        return 1.0
+    if ratio_bm <= r_max:
+        x = 1.5 - (ratio_bm - r_ini) / (r_max - r_ini)
+    else:
+        x = 0.5 + (ratio_bm - r_max) / (r_end - r_max)
+    return 1.0 + (1.0 + math.sin(math.pi * x)) * (hi_increase_pct / 200.0)
+
+
+def hi_multiplier_after_flowering(at1: float, at2: float, tmax1: float, tmax2: float,
+                                  a_on: bool, b_on: bool) -> float:
+    """Combined multiplier of the leaf-growth (``at1``) and stomatal (``at2``) HI effects,
+    each weighted by the length of its period (AquaCrop HItimesAT). Eq. (27g)."""
+    if tmax2 <= 0.0 and tmax1 <= 0.0:
+        return 1.0
+    if tmax2 <= 0.0:
+        return at1
+    if tmax1 <= 0.0:
+        return at2
+    if not b_on:
+        return at1
+    if not a_on:
+        return at2
+    if tmax1 <= tmax2:
+        return at2 * ((tmax1 * at1 + (tmax2 - tmax1)) / tmax2)
+    return at1 * ((tmax2 * at2 + (tmax1 - tmax2)) / tmax1)
+
+
 def natural_senescence_cc(cc_start: float, cdc: float, ccx: float, gdd_since_sen: float) -> float:
     """Late-season canopy decline (AquaCrop v7). Eq. (17a).
 
@@ -952,16 +1025,103 @@ class OpenAquaCropEngine:
             dr += (s.theta_fc - theta[l]) * f
         return taw, max(0.0, dr)
 
-    def _root_weights(self, zr: float) -> List[float]:
-        """40-30-20-10 uptake weights distributed over compartments. Eq. (20)."""
-        q = zr / 4.0
-        w = [0.0] * self.n
+    def _extract_transpiration(self, theta: List[float], zr: float, tr_pot: float, p_sto: float,
+                               scor: float) -> float:
+        """Root water uptake compartment by compartment (AquaCrop calculate_transpiration).
+        Eqs. (20)-(20c). Removes the water from ``theta`` and returns the transpiration (mm)."""
+        c, s = self.crop, self.soil
+        vol = self.dz * 1000.0
+        taw_c = s.theta_fc - s.theta_pwp
+        # root-zone limit: linear Ks below the stomatal threshold, Eq. (20b)
+        z_lim = zr
+        taw, dr = self._root_zone(theta, zr)
+        d_rel = dr / taw if taw > 0.0 else 0.0
+        if zr > Z_TOP_SWC_M:
+            taw_top, dr_top = self._root_zone(theta, Z_TOP_SWC_M)
+            if taw_top > 0.0 and dr_top / taw_top < d_rel:
+                z_lim, taw, dr, d_rel = Z_TOP_SWC_M, taw_top, dr_top, dr_top / taw_top
+        red = 1.0
+        if taw > 0.0:
+            w_fc = 1000.0 * s.theta_fc * z_lim
+            w_thresh = w_fc - p_sto * taw
+            if w_fc - dr < 0.999 * w_thresh:
+                red = _ks_linear(d_rel, p_sto)
+        tr_max = red * tr_pot
+        if tr_max <= 0.0:
+            return 0.0
+        # sink terms: roots fraction W, maximum extraction Smax and water-content factor alpha
+        sx_top, sx_bot = smax_top_bottom(c.sx_top_q, c.sx_bot_q)
+        theta_crit = s.theta_fc - p_sto * taw_c
+        major = [0.0] * self.n
+        minor_w = [0.0] * self.n
+        s_bot_c = sx_top
+        cum = 0.0
         for l in range(self.n):
-            acc = 0.0
-            for k in range(4):
-                acc += self._overlap(l, k * q, (k + 1) * q) * ROOT_SINK_WEIGHTS[k] / q
-            w[l] = acc
-        return w
+            wf = self._overlap(l, 0.0, zr) / self.dz
+            if wf <= 0.0:
+                break
+            s_top_c = s_bot_c
+            cum += self.dz
+            if cum <= zr:
+                s_bot_c = sx_bot * scor + (sx_top - sx_bot * scor) * (zr - cum) / zr
+            else:
+                s_bot_c = sx_bot * scor
+            smax = min(0.06, (s_top_c + s_bot_c) / 2.0)
+            if theta[l] >= theta_crit:
+                alfa = 1.0
+            elif theta[l] > s.theta_pwp:
+                alfa = water_stress_coefficient((s.theta_fc - theta[l]) / taw_c, p_sto, 1.0, c.f_shape_sto)
+            else:
+                alfa = 0.0
+            major[l] = vol * alfa * wf * smax
+            if wf > 1e-5:
+                minor_w[l] = vol * wf * smax
+        tot_w = sum(minor_w)
+        if tot_w <= 0.0:
+            return 0.0
+        transp, residue = 0.0, 0.0
+        for l in range(self.n):
+            minor = tr_max * minor_w[l] / tot_w
+            want = tr_max - transp
+            if minor <= 1e-5 or want <= 1e-5:
+                continue
+            if minor < major[l]:
+                if minor + residue > major[l]:
+                    residue -= major[l] - minor
+                    sink = major[l]
+                else:
+                    sink = minor + residue
+                    residue = 0.0
+            else:
+                sink = major[l]
+                residue += minor - major[l]
+            # never below wilting point (the bound of Eq. 30)
+            sink = max(0.0, min(sink, want, (theta[l] - s.theta_pwp) * vol))
+            theta[l] -= sink / vol
+            transp += sink
+        return transp
+
+    def _stress_depletion(self, theta: Sequence[float], zr: float) -> float:
+        """Relative depletion that drives the stresses: the root zone, or the top soil when
+        that is relatively wetter. Eq. (11b)."""
+        taw, dr = self._root_zone(theta, zr)
+        d_rel = dr / taw if taw > 0.0 else 0.0
+        if zr > Z_TOP_SWC_M:
+            taw_top, dr_top = self._root_zone(theta, Z_TOP_SWC_M)
+            if taw_top > 0.0:
+                d_rel = min(d_rel, dr_top / taw_top)
+        return d_rel
+
+    def _cc_no_stress(self, gdd: float) -> float:
+        """Canopy cover without any stress after ``gdd`` GDD from sowing (Eqs. 14-15, 17a)."""
+        c = self.crop
+        if gdd < c.gdd_emergence:
+            return 0.0
+        if gdd < c.gdd_senescence:
+            return min(c.ccx, cc_at_gdd(gdd - c.gdd_emergence, c.cc0, c.cgc, c.ccx))
+        cc_sen = min(c.ccx, cc_at_gdd(c.gdd_senescence - c.gdd_emergence, c.cc0, c.cgc, c.ccx))
+        return natural_senescence_cc(cc_sen, c.cdc, c.ccx, gdd - c.gdd_senescence)
+
 
     def storage(self, theta: Sequence[float]) -> float:
         """Total profile water storage, mm."""
@@ -1016,6 +1176,7 @@ class OpenAquaCropEngine:
         prev_et_pot = 0.0
         zr_prev: Optional[float] = None  # rooting depth of the previous day
         prev_tr = prev_tr_pot = 0.0  # transpiration and its potential, previous day
+        root_scor = 1.0  # root-density correction of the sink when deepening was restricted
         fl_start = c.gdd_flowering
         hi_max_pct = int(round(100.0 * c.hi0))
         gdd_yf = c.gdd_yield_formation if c.gdd_yield_formation else c.gdd_maturity - c.gdd_flowering
@@ -1023,6 +1184,16 @@ class OpenAquaCropEngine:
         _, higc, t_switch, higc_lin = hi_buildup_parameters(hi_max_pct, gdd_yf)
         hi_final_pct = float(hi_max_pct)  # HI0 unless the canopy dies during yield formation
         gdd_at_flowering: Optional[float] = None
+        # water-stress adjustment of HI, Eqs. (27d)-(27g)
+        biomass_unlim = 0.0  # biomass without water stress, up to flowering
+        ccx_wither_pot = 0.0
+        hi_bef: Optional[float] = None
+        scor_at1 = scor_at2 = 0.0
+        hi_at1 = hi_at2 = 1.0
+        hi_mult = 1.0
+        hi_tmax1 = (c.gdd_flowering_duration / 2.0 if c.determinate
+                    else c.gdd_senescence - c.gdd_flowering)
+        hi_tmax2 = gdd_yf
         fl_end = c.gdd_flowering + c.gdd_flowering_duration
 
         tot = {"precip": 0.0, "irrigation": 0.0, "runoff": 0.0, "deep_percolation": 0.0,
@@ -1054,6 +1225,15 @@ class OpenAquaCropEngine:
             elif crop_active and germinated and not canopy_dead:
                 tr_ratio = prev_tr / prev_tr_pot if prev_tr_pot > 0.0 else None
                 zr = self.deepen_roots(zr_prev, gdd, dgdd, theta, tr_ratio)
+                # denser roots when deepening was restricted: extraction stays as for Zr,x, Eq. (20a)
+                zr_free = self.root_depth(gdd)
+                if round(zr * 1000) < round(zr_free * 1000) and zr > 0.0:
+                    sxt, sxb = smax_top_bottom(c.sx_top_q, c.sx_bot_q)
+                    root_scor = ((2.0 * (zr_free / zr) * ((sxt + sxb) / 2.0) - sxt) / sxb) if sxb > 0.0 else 1.0
+                    if tot["transpiration_pot"] > 0.0:
+                        root_scor = max(1.0, root_scor * tot["transpiration"] / tot["transpiration_pot"])
+                else:
+                    root_scor = 1.0
             else:
                 zr = zr_prev
 
@@ -1122,12 +1302,7 @@ class OpenAquaCropEngine:
             # 5. Water stress coefficients (post-infiltration root zone) --------------------
             taw, dr = self._root_zone(theta, zr)
             d_rel = dr / taw if taw > 0.0 else 0.0
-            # Stress uses the top soil when it is relatively wetter than the root zone. Eq. (11b)
-            d_rel_stress = d_rel
-            if zr > Z_TOP_SWC_M:
-                taw_top, dr_top = self._root_zone(theta, Z_TOP_SWC_M)
-                if taw_top > 0.0:
-                    d_rel_stress = min(d_rel, dr_top / taw_top)
+            d_rel_stress = self._stress_depletion(theta, zr)
             if c.p_eto_adjust:
                 p_exp_up = adjust_p_to_eto(c.p_exp_upper, w.eto)
                 p_exp_lo = adjust_p_to_eto(c.p_exp_lower, w.eto)
@@ -1267,7 +1442,7 @@ class OpenAquaCropEngine:
                         evap += self._extract_evaporation(theta, kr * e_rem / EVAP_STAGE2_STEPS, evap_z)
             prev_evap = evap
 
-            # 8. Crop transpiration with 40-30-20-10 root extraction ------------------------
+            # 8. Crop transpiration with compartment-wise root extraction -------------------
             kc_tr = kc_tr_adjusted(c.kc_tr_x, c.kc_decline_pct, ccx_act, gdd, gdd_full, c.gdd_maturity,
                                    self.co2_ppm)
             # transpiration falls with the withered fraction of the canopy, Eq. (19b)
@@ -1276,34 +1451,17 @@ class OpenAquaCropEngine:
             transp = 0.0
             if emerged and crop_active and cc > 0.0:
                 tr_pot = w.eto * kc_tr * cc_star * f_sen_tr * ks_cold * ks_salt
-                tr_req = tr_pot * ks_sto
-                if tr_req > 0.0:
-                    weights = self._root_weights(zr)
-                    takes = [0.0] * n
-                    for l in range(n):
-                        if weights[l] > 0.0:
-                            avail = max(0.0, (theta[l] - s.theta_pwp) * vol)
-                            takes[l] = min(avail, tr_req * weights[l])
-                    shortfall = tr_req - sum(takes)
-                    for l in range(n):
-                        if shortfall <= 1e-12:
-                            break
-                        if weights[l] > 0.0:
-                            avail = max(0.0, (theta[l] - s.theta_pwp) * vol) - takes[l]
-                            extra = min(max(0.0, avail), shortfall)
-                            takes[l] += extra
-                            shortfall -= extra
-                    for l in range(n):
-                        if takes[l] > 0.0:
-                            theta[l] -= takes[l] / vol
-                            transp += takes[l]
+                if tr_pot > 0.0 and zr > 0.0001:
+                    transp = self._extract_transpiration(theta, zr, tr_pot, p_sto_up, root_scor)
 
             # 9. Biomass, pollination and harvest index -------------------------------------
             ks_heat = 1.0
             if emerged and crop_active:
                 # reference HI of the day (logistic build-up after flowering), Eq. (27)
+                flowering_today = False
                 if gdd_at_flowering is None and gdd >= fl_start:
                     gdd_at_flowering = gdd
+                    flowering_today = True
                 t_hi = gdd - gdd_at_flowering if gdd_at_flowering is not None else -1.0
                 hi_day, lag = harvest_index_day(t_hi, hi_max_pct, higc, t_switch, higc_lin, c.tuber)
                 if t_hi > 0.0:
@@ -1324,13 +1482,47 @@ class OpenAquaCropEngine:
                     f_yield = 1.0 - (1.0 - c.wp_yield_factor) * f_switch
                 if transp > 0.0 and w.eto > 0.0:
                     biomass += c.wp_star * f_co2 * (transp / w.eto) * f_fert * f_yield
+                if hi_bef is None:
+                    # biomass without water stress, for the HI effect of stress before flowering
+                    cc_pot = self._cc_no_stress(gdd)
+                    ccx_wither_pot = max(ccx_wither_pot, cc_pot)
+                    if cc_pot > 0.0 and w.eto > 0.0:
+                        kc_pot = kc_tr_adjusted(c.kc_tr_x, c.kc_decline_pct, c.ccx, gdd, gdd_full,
+                                                c.gdd_maturity, self.co2_ppm)
+                        f_sen_pot = (cc_pot / ccx_wither_pot
+                                     if (0.001 < cc_pot < ccx_wither_pot and ccx_wither_pot > 0.01) else 1.0)
+                        tr_nos = w.eto * kc_pot * micro_advection_cc(cc_pot) * f_sen_pot * ks_cold
+                        biomass_unlim += c.wp_star * f_co2 * (tr_nos / w.eto) * f_yield
+                if gdd_at_flowering is not None and not flowering_today:
+                    # water-stress effects on HI from the day after flowering starts, Eqs. (27d)-(27g)
+                    if hi_bef is None:
+                        b_pot = f_fert * biomass_unlim
+                        hi_bef = (hi_multiplier_before_flowering(min(1.0, biomass / b_pot), c.hi_increase_pct)
+                                  if b_pot >= 0.0001 * 100.0 else 1.0)
+                        if cc <= 0.01:
+                            hi_bef = 0.0 if (ccx_act > 0.0 and cc < ccx_act) else 1.0
+                    d_rel_hi = self._stress_depletion(theta, zr)
+                    y_pos = gdd - fl_start
+                    if hi_bef > 0.99 and cc > 0.001 and t_hi > 0.0:
+                        if c.a_hi is not None and 0.0 < hi_tmax1 and y_pos <= hi_tmax1:
+                            ks_leaf = water_stress_coefficient(d_rel_hi, p_exp_up, p_exp_lo, c.f_shape_exp)
+                            scor_at1 += (1.0 + (1.0 - ks_leaf) / c.a_hi) * dgdd / hi_tmax1
+                            hi_at1 = (hi_tmax1 / t_hi) * scor_at1
+                        if c.b_hi is not None and 0.0 < hi_tmax2 and y_pos <= hi_tmax2:
+                            ks_st = water_stress_coefficient(d_rel_hi, p_sto_up, 1.0, c.f_shape_sto)
+                            dcor = ks_st ** 0.1 * (1.0 - (1.0 - ks_st) / c.b_hi) if ks_st > 0.001 else 0.0
+                            scor_at2 += dcor * dgdd / hi_tmax2
+                            hi_at2 = (hi_tmax2 / t_hi) * scor_at2
+                    hi_at = hi_multiplier_after_flowering(hi_at1, hi_at2, hi_tmax1, hi_tmax2,
+                                                          c.a_hi is not None, c.b_hi is not None)
+                    hi_mult = min(hi_bef * hi_at, 1.0 + c.dhi_max_pct / 100.0)
                 overlap = max(0.0, min(gdd, fl_end) - max(gdd_prev, fl_start))
                 if overlap > 0.0:
                     ks_heat = heat_pollination_coefficient(w.tmax, c.t_heat_crit, c.t_heat_lethal)
                     if ks_heat < 1.0:
                         heat_days += 1
                     k_pol = max(0.0, k_pol - (overlap / c.gdd_flowering_duration) * (1.0 - ks_heat))
-                hi = hi_day / 100.0 * k_pol
+                hi = hi_day / 100.0 * k_pol * hi_mult
                 active_days += 1
                 stress_sto_sum += ks_sto
                 if gdd >= c.gdd_maturity:
@@ -1366,7 +1558,7 @@ class OpenAquaCropEngine:
                 "taw_rz": taw, "dr_rz": dr, "d_rel": d_rel, "rz_rel_wc": rz_rel_wc,
                 "d_rel_stress": d_rel_stress,
                 "ks_exp": ks_exp, "ks_sto": ks_sto, "ks_sen": ks_sen, "ks_cold": ks_cold,
-                "ks_salt": ks_salt, "ks_heat": ks_heat, "k_pol": k_pol,
+                "ks_salt": ks_salt, "ks_heat": ks_heat, "k_pol": k_pol, "hi_water_factor": hi_mult,
                 "biomass_t_ha": biomass / 100.0, "hi": hi, "yield_t_ha": biomass * hi / 100.0,
                 "storage_mm": s1, "balance_error_mm": err,
             }
@@ -1474,5 +1666,6 @@ __all__ = [
     "salinity_stress_coefficient", "heat_pollination_coefficient", "co2_wp_factor",
     "micro_advection_cc", "drainage_tau", "curve_number_runoff", "cn_wetness_weights", "soil_evaporation_kr",
     "potential_evaporation", "hi_buildup_parameters", "harvest_index_day",
+    "hi_multiplier_before_flowering", "hi_multiplier_after_flowering", "smax_top_bottom",
     "SimulationResult", "OpenAquaCropEngine",
 ]

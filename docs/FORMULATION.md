@@ -441,33 +441,77 @@ $`f_{\mathrm{sen},t} = CC_t/CC_{x,\mathrm{act}}`$ when $`CC_t < CC_{x,\mathrm{ac
 (Eq. 19b), so that
 
 ```math
-T_{r,\mathrm{pot},t} = ET_{o,t}\,K_{c,\mathrm{Tr},t}\,CC_t^{*}\,f_{\mathrm{sen},t}\,K_{s,\mathrm{cold},t}\,K_{s,\mathrm{salt}},
-\qquad
-T_{r,t}^{\mathrm{req}} = T_{r,\mathrm{pot},t}\,K_{s,\mathrm{sto},t},
+T_{r,\mathrm{pot},t} = ET_{o,t}\,K_{c,\mathrm{Tr},t}\,CC_t^{*}\,f_{\mathrm{sen},t}\,K_{s,\mathrm{cold},t}\,K_{s,\mathrm{salt}} .
 \qquad\qquad (19)
 ```
 
-so that $`T_{r,t} = ET_{o,t} K_{c,\mathrm{Tr},t} CC_t^{*} f_{\mathrm{sen},t} K_{s,\mathrm{sto},t} K_{s,\mathrm{cold},t}`$
-(times $`K_{s,\mathrm{salt}}`$) whenever the root zone can supply it.
+Water stress acts on transpiration through the root water uptake of Section 8.3.
+The stomatal coefficient $`K_{s,\mathrm{sto}}`$ of Eq. (12) is reported as a
+diagnostic and drives the harvest-index effects of Eq. (27f).
 
-### 8.3 Root water uptake (40-30-20-10 sink)
+### 8.3 Root water uptake (compartment-wise sink)
 
-The root zone is divided into four quarters of thickness $`Z_r/4`$ that supply 40, 30,
-20 and 10 % of the demand. The weight of compartment $`l`$ is
+Roots take water compartment by compartment, as in AquaCrop
+(`calculate_transpiration`). First the demand is limited by the water left in the
+root zone, or in the top soil when that is relatively wetter (Eq. 11b). With
+$`p_{\mathrm{sto}}`$ the ETo-adjusted stomatal threshold and $`D_{\mathrm{rel}}`$ the
+relative depletion of the zone used,
 
 ```math
-\omega_l = \sum_{k=1}^{4} \frac{\lambda_{l,k}}{Z_r/4}\, \beta_k,
-\qquad (\beta_1,\dots,\beta_4) = (0.4, 0.3, 0.2, 0.1),
-\qquad \sum_l \omega_l = 1,
+T_{r,t}^{\max} = T_{r,\mathrm{pot},t}\;K_{\mathrm{lin}}\!\left(D_{\mathrm{rel}}\right),
+\qquad
+K_{\mathrm{lin}}(D) = 1 - \frac{e^{0.01\,x} - 1}{e^{0.01} - 1},
+\quad x = \mathrm{clip}\!\left(\frac{D - p_{\mathrm{sto}}}{1 - p_{\mathrm{sto}}},0,1\right),
 \qquad\qquad (20)
 ```
 
-where $`\lambda_{l,k}`$ is the overlap of compartment $`l`$ with quarter $`k`$. Each
-compartment first supplies $`\min(\omega_l T_r^{\mathrm{req}},\, A_l)`$ with
-$`A_l = 1000\,\Delta z\,\max(0, \theta_l - \theta_{\mathrm{PWP}})`$; any shortfall is then
-taken top-down from the remaining available water of rooted compartments. Actual
-transpiration $`T_{r,t}`$ is the total extracted, so $`T_{r,t} \le T^{\mathrm{req}}_{r,t}`$ and
-no compartment is dried below $`\theta_{\mathrm{PWP}}`$ by roots.
+applied only when the zone holds less than 0.999 times its water content at the
+threshold, $`W_{FC} - p_{\mathrm{sto}}\,TAW`$. $`K_{\mathrm{lin}}`$ is AquaCrop's
+nearly straight stress line (shape factor 0).
+
+The maximum extraction rate falls linearly with depth through the root zone. Its
+top and bottom values $`S_{x,\mathrm{top}}, S_{x,\mathrm{bot}}`$ (m³ m⁻³ d⁻¹) are found from the
+crop's quarter values $`S_{x,\mathrm{top}}^{Q}, S_{x,\mathrm{bot}}^{Q}`$ (AquaCrop defaults 0.048
+and 0.012). With $`V_1 \ge V_2`$ the larger and smaller quarter values and
+$`x = 3V_2/(V_1 - V_2)`$, the larger end is $`(x + 3.5)V_1/(x + 3)`$ and the smaller
+$`(x - 0.5)V_2/x`$, or $`4V_1/3.5`$ and 0 when $`x < 0.5`$. The value of compartment
+$`l`$ is the mean of the line over its thickness, capped at 0.06. When root deepening
+was restricted, $`Z_r < Z_r^{\circ}`$ (Eq. 3), the bottom value is multiplied by
+
+```math
+S_{\mathrm{cor}} = \max\!\left(1,\;
+\frac{2\,(Z_r^{\circ}/Z_r)\,(S_{x,\mathrm{top}} + S_{x,\mathrm{bot}})/2 - S_{x,\mathrm{top}}}{S_{x,\mathrm{bot}}}
+\cdot \frac{\sum T_r}{\sum T_{r,\mathrm{pot}}}\right),
+\qquad\qquad (20a)
+```
+
+so that a shallower root system extracts about as much as the full one would.
+Each compartment then has a water-content factor $`\alpha_l`$. It is 1 above
+$`\theta_{\mathrm{crit}} = \theta_{FC} - p_{\mathrm{sto}}(\theta_{FC} - \theta_{\mathrm{PWP}})`$,
+$`K_{s}`$ of Eq. (12) on $`(\theta_{FC} - \theta_l)/(\theta_{FC} - \theta_{\mathrm{PWP}})`$ with
+thresholds $`p_{\mathrm{sto}}`$, 1 and shape $`f_{\mathrm{shape,sto}}`$ in between, and 0 at or
+below wilting point. With $`\omega_l`$ the rooted fraction of compartment $`l`$,
+
+```math
+S_l^{\max} = 1000\,\Delta z\,\alpha_l\,\omega_l\,S_{x,l},
+\qquad
+S_l^{\mathrm{dem}} = T_{r,t}^{\max}\,\frac{\omega_l\,S_{x,l}}{\sum_k \omega_k\,S_{x,k}} .
+\qquad\qquad (20b)
+```
+
+Going down the profile, each compartment supplies its share $`S_l^{\mathrm{dem}}`$ up to
+$`S_l^{\max}`$. A shortfall is carried down as a residue that deeper compartments
+supply from their spare capacity $`S_l^{\max} - S_l^{\mathrm{dem}}`$:
+
+```math
+T_{r,t} = \sum_l \min\!\left(S_l,\; T_{r,t}^{\max} - \textstyle\sum_{k<l} S_k,\;
+1000\,\Delta z\,(\theta_l - \theta_{\mathrm{PWP}})\right),
+\qquad\qquad (20c)
+```
+
+where $`S_l`$ is the share plus residue, bounded by $`S_l^{\max}`$. The last term
+keeps roots from drying any compartment below wilting point. AquaCrop has no such
+term, but $`\alpha_l`$ is 0 there anyway.
 
 ### 8.4 Soil evaporation
 
@@ -615,9 +659,12 @@ $`CC \le 5`$ % (or to $`1.1\,CC_0`$ when $`CC_0 > 5`$ %) during yield formation,
 harvest index is frozen at its rounded value of that day:
 
 ```math
-HI_t = \frac{\min\!\left(HI^{\circ}(t),\, HI_{\mathrm{final}}\right)}{100}\,K_{\mathrm{pol},t} .
+HI_t = \frac{\min\!\left(HI^{\circ}(t),\, HI_{\mathrm{final}}\right)}{100}\,K_{\mathrm{pol},t}\,f_{HI,t} ,
 \qquad\qquad (27b)
 ```
+
+where $`f_{HI}`$ is the water-stress factor of Eqs. (27d)-(27g), 1 until the day after
+flowering starts.
 
 Over the lag phase of yield formation the water productivity moves towards the
 crop's yield-formation factor $`f_{\mathrm{WPy}}`$:
@@ -630,6 +677,59 @@ f_{\mathrm{yield},t} = 1 - (1 - f_{\mathrm{WPy}})\,f_{\mathrm{sw},t},
 where $`f_{\mathrm{sw}} = \mathrm{round}(100\,t/t_{\mathrm{sw}})/100`$ (1 after $`t_{\mathrm{sw}}`$)
 for determinate crops, and $`\min(1,\, 3t/t_Y)`$ otherwise. Before the harvest index
 starts, $`f_{\mathrm{yield}} = 1`$.
+
+**Water stress and the harvest index** (AquaCrop). Stress before flowering that
+reduced biomass, but not too much, raises HI. On the day after flowering starts, let
+$`r = \min(1, B/B^{\circ})`$. Here $`B^{\circ}`$ is the biomass of Eq. (23) computed
+alongside with the unstressed canopy of Eqs. (14)-(15) and (17a), its own
+$`CC_x`$-withered factor, $`K_{s,\mathrm{cold}}`$ and $`f_{\mathrm{fert}}`$, and no water stress.
+With $`\Delta_{\mathrm{pre}}`$ the crop's possible increase (%), the range
+$`R = \min(1, \ln(\Delta_{\mathrm{pre}})/5.62)`$, $`r_0 = 1 - R`$ and
+$`r_m = r_0 + 2R/3`$:
+
+```math
+f_{\mathrm{BEF}} = 1 + \left[1 + \sin\!\left(\pi\,u\right)\right]\frac{\Delta_{\mathrm{pre}}}{200},
+\qquad
+u = 1.5 - \frac{r - r_0}{r_m - r_0}\ \ (r_0 < r \le r_m),
+\qquad
+u = 0.5 + \frac{r - r_m}{1 - r_m}\ \ (r_m < r \le 1),
+\qquad\qquad (27d)
+```
+
+and $`f_{\mathrm{BEF}} = 1`$ for $`r \le r_0`$ or $`\Delta_{\mathrm{pre}} = 0`$. If the canopy has already
+withered to $`CC \le 1`$ % at that moment, $`f_{\mathrm{BEF}} = 0`$.
+
+After flowering, while $`f_{\mathrm{BEF}} > 0.99`$ and $`CC > 0.1`$ %, two daily corrections are
+averaged over their periods, weighted by $`\Delta GDD_t`$. $`D`$ is the relative depletion
+of Eq. (11b) at the end of the day. Restricted leaf growth raises HI over
+$`t_1 = \Delta GDD_{\mathrm{fl}}/2`$ for determinate crops ($`GDD_{\mathrm{sen}} - GDD_{\mathrm{fl}}`$
+otherwise):
+
+```math
+f_{AT1} = \frac{1}{t}\sum_{\tau} \left(1 + \frac{1 - K_{s,\mathrm{exp}}(D)}{a_{HI}}\right)\Delta GDD_\tau .
+\qquad\qquad (27e)
+```
+
+Stomatal closure lowers it over yield formation, $`t_2 = t_Y`$:
+
+```math
+f_{AT2} = \frac{1}{t}\sum_{\tau} K_{s,\mathrm{sto}}(D)^{0.1}\left(1 - \frac{1 - K_{s,\mathrm{sto}}(D)}{b_{HI}}\right)\Delta GDD_\tau .
+\qquad\qquad (27f)
+```
+
+Each sum runs while $`GDD - GDD_{\mathrm{fl}} \le t_i`$ and then holds its last value. The
+coefficients use the ETo-adjusted thresholds of Eq. (12b), and $`K_{s,\mathrm{sto}}`$ is
+taken as 0 below 0.001. An effect whose coefficient is not given is left out. For
+$`t_1 \le t_2`$:
+
+```math
+f_{HI} = \min\!\left(f_{\mathrm{BEF}}\,f_{AT2}\,\frac{t_1 f_{AT1} + (t_2 - t_1)}{t_2},\;
+1 + \frac{\Delta HI_{\max}}{100}\right),
+\qquad\qquad (27g)
+```
+
+with the roles of the two effects swapped when $`t_1 > t_2`$. $`\Delta HI_{\max}`$ is the
+crop's allowed increase of HI (%).
 
 and dry yield at the end of the season ($`N`$ = maturity or last simulated day) is
 
@@ -672,12 +772,9 @@ and are the first candidates for revision during benchmarking:
   $`K_{\mathrm{sat}}`$ at the surface, rather than AquaCrop's compartment-by-compartment
   infiltration with surface storage.
 - No aeration stress and no temperature stress on biomass ($`K_{s,b}`$).
-- Root water uptake uses the fixed 40-30-20-10 sink of Eq. (20) rather than
-  AquaCrop's compartment-wise extraction limited by the water content of each
-  compartment.
-- No water-stress adjustment of the harvest index (AquaCrop's effects of stress
-  before flowering, during yield formation on leaf growth and on stomata), and
-  pollination failure is driven by heat only.
+- Pollination failure is driven by heat only, with a linear response between
+  $`T_{\mathrm{heat,crit}}`$ and $`T_{\mathrm{heat,lethal}}`$. AquaCrop also counts water and cold
+  stress during flowering and uses a logistic temperature response.
 - Soil fertility stress scales $`WP^{*}`$ only (no effect on $`CC_x`$, $`CGC`$ or
   canopy decline).
 - The soil profile is uniform: layered soils must be represented by one set of
