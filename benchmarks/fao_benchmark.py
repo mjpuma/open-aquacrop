@@ -605,6 +605,142 @@ def run_ottawa_daily() -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Daily cases: official AquaCrop v7 runs of benchmarks/aquacrop_v7/cases.py
+# ---------------------------------------------------------------------------
+
+V7_DIR = os.path.join(REF, "aquacrop_v7")
+sys.path.insert(0, os.path.join(HERE, "aquacrop_v7"))
+import cases as V7  # noqa: E402
+
+DAILY_VARS = [
+    # (key, label, units, sim extractor, ref extractor)
+    ("CC", "Canopy cover", "%"),
+    ("Biomass", "Biomass", "t/ha"),
+    ("SW_profile", "Soil water, whole profile", "mm"),
+    ("SW_top30", "Soil water, 0-0.3 m", "mm"),
+    ("E", "Soil evaporation", "mm/d"),
+    ("Tr", "Transpiration", "mm/d"),
+    ("Z", "Root depth", "m"),
+]
+V7_SEASONAL = [("Yield", "Dry yield", "t/ha"), ("BioMass", "Biomass", "t/ha"), ("HI", "Harvest index", "%"),
+               ("Tr", "Transpiration", "mm"), ("E", "Soil evaporation", "mm"), ("Drain", "Deep percolation", "mm"),
+               ("Runoff", "Runoff", "mm"), ("Cycle", "Season length", "days")]
+
+
+def read_v7_day(path: str) -> Tuple[List[float], Dict[int, List[Dict[str, float]]]]:
+    import csv
+    import gzip
+    with gzip.open(path, "rt") as f:
+        first = f.readline()
+        mids = [float(x) for x in first.split(":")[-1].split()]
+        runs: Dict[int, List[Dict[str, float]]] = {}
+        for r in csv.DictReader(f):
+            rec = {k: float(v) for k, v in r.items() if v not in ("", None)}
+            runs.setdefault(int(rec["Run"]), []).append(rec)
+    return mids, runs
+
+
+def _bounds_from_mids(mids: Sequence[float]) -> List[float]:
+    b = [0.0]
+    for m in mids:
+        b.append(round(2.0 * m - b[-1], 4))
+    return b
+
+
+def _layer_overlap_theta(layers: Sequence[Tuple[float, float]], soil: SoilParams, n: int) -> List[float]:
+    """Thickness-weighted water content of uniform engine compartments from layers."""
+    dz = soil.z_max_m / n
+    edges = []
+    z = 0.0
+    for t, th in layers:
+        edges.append((z, z + t, th))
+        z += t
+    out = []
+    for l in range(n):
+        a, b = l * dz, (l + 1) * dz
+        acc = sum(max(0.0, min(b, e1) - max(a, e0)) * th for e0, e1, th in edges)
+        out.append(min(soil.theta_sat, max(0.5 * soil.theta_pwp, acc / dz)))
+    return out
+
+
+def run_v7_case(case: Mapping[str, Any], fao: Mapping[str, Any]) -> Dict[str, Any]:
+    p = fao[case["crop"]]
+    crop = fao_crop_to_params(p, case["crop"], case["title"], "C4" if "Maize" in case["crop"] or
+                              "Sorghum" in case["crop"] else "C3")
+    depth = V7.profile_depth(p["Zmax"])
+    soil, approx = fao_soil_to_params(case["soil"], depth)
+    mids, runs = read_v7_day(os.path.join(V7_DIR, case["id"] + "_day.csv.gz"))
+    bounds = _bounds_from_mids(mids)
+    clim = read_climate_txt(os.path.join(REF, case["climate"]))
+    dz = soil.z_max_m / N_COMP
+
+    def top_ref(r: Mapping[str, float], zb: float) -> float:
+        return sum(max(0.0, min(bounds[i + 1], zb) - bounds[i]) * r[f"WC{i + 1:02d}"] * 10.0
+                   for i in range(len(mids)))
+
+    def top_sim(theta: Sequence[float], zb: float) -> float:
+        return sum(max(0.0, min((l + 1) * dz, zb) - l * dz) * th * 1000.0 for l, th in enumerate(theta))
+
+    pooled: Dict[str, Tuple[List[float], List[float]]] = {k: ([], []) for k, _, _ in DAILY_VARS}
+    seasons = []
+    max_err = 0.0
+    for run, rows in sorted(runs.items()):
+        sow = dt.date(int(rows[0]["Year"]), int(rows[0]["Month"]), int(rows[0]["Day"]))
+        co2 = sum(r["CO2"] for r in rows) / len(rows)
+        kw: Dict[str, Any] = {}
+        if case["ic"][0] == "layers":
+            kw["initial_theta"] = _layer_overlap_theta(V7.layer_profile(case["ic"], depth), soil, N_COMP)
+        else:
+            kw["initial_rel_wc"] = case["ic"][1]
+        eng = OpenAquaCropEngine(crop, soil, ManagementOptions(), co2_ppm=co2, n_compartments=N_COMP, **kw)
+        res = eng.simulate(weather_slice(clim, sow, len(rows)), record_theta=True)
+        max_err = max(max_err, res.summary["max_abs_balance_error_mm"])
+        sim = res.daily
+        for d, r in zip(sim, rows):
+            vals = {
+                "CC": (100.0 * d["cc"], r["CC"]), "Biomass": (d["biomass_t_ha"], r["Biomass"]),
+                "SW_profile": (d["storage_mm"], r["WC_profile"]),
+                "SW_top30": (top_sim(d["theta"], 0.3), top_ref(r, 0.3)),
+                "E": (d["evaporation"], r["E"]), "Tr": (d["transpiration"], r["Tr"]),
+                "Z": (d["root_depth"], r["Z"]),
+            }
+            for k, (a, b) in vals.items():
+                pooled[k][0].append(a)
+                pooled[k][1].append(b)
+        mat = res.summary["maturity_day"]
+        last = sim[-1]
+        ref_last = rows[-1]
+        seasons.append({
+            "run": run, "sowing": sow.isoformat(), "co2_ppm": co2,
+            "ref": {"Yield": ref_last["Y(dry)"], "BioMass": ref_last["Biomass"],
+                    "HI": max(0.0, ref_last["HI"]), "Tr": sum(r["Tr"] for r in rows),
+                    "E": sum(r["E"] for r in rows), "Drain": sum(r["Drain"] for r in rows),
+                    "Runoff": sum(r["RO"] for r in rows), "Cycle": len(rows)},
+            "sim": {"Yield": last["yield_t_ha"], "BioMass": last["biomass_t_ha"], "HI": 100.0 * last["hi"],
+                    "Tr": sum(d["transpiration"] for d in sim), "E": sum(d["evaporation"] for d in sim),
+                    "Drain": sum(d["deep_percolation"] for d in sim), "Runoff": sum(d["runoff"] for d in sim),
+                    "Cycle": (mat + 1) if mat is not None else None},
+            "daily": [{"dap": int(r["DAP"]), "cc_ref": r["CC"], "cc_sim": 100.0 * d["cc"],
+                       "biomass_ref": r["Biomass"], "biomass_sim": d["biomass_t_ha"],
+                       "sw_ref": r["WC_profile"], "sw_sim": d["storage_mm"]} for d, r in zip(sim, rows)],
+        })
+    daily_stats = {k: dict(metrics(*pooled[k]), units=u, label=lab) for k, lab, u in DAILY_VARS}
+    season_stats = {k: metrics([s["sim"][k] for s in seasons], [s["ref"][k] for s in seasons])
+                    for k, _, _ in V7_SEASONAL}
+    gaps = []
+    if approx:
+        gaps.append(f"Layered soil replaced by a uniform soil (theta_PWP={soil.theta_pwp:.3f}, "
+                    f"theta_FC={soil.theta_fc:.3f}, theta_SAT={soil.theta_sat:.3f}, Ksat={soil.ksat_mm_day:.0f} mm/d); "
+                    "AquaCrop simulates both horizons.")
+    return {"id": case["id"], "title": case["title"], "kind": "v7_daily",
+            "reference": f"aquacrop_v7/{case['id']}_day.csv.gz",
+            "reference_model": "AquaCrop v7 open-source build (KU Leuven / FAO), run by benchmarks/aquacrop_v7",
+            "n_seasons": len(seasons), "n_days": len(pooled["CC"][0]), "soil": soil.name,
+            "profile_depth_m": soil.z_max_m, "max_abs_balance_error_mm": max_err,
+            "daily_metrics": daily_stats, "metrics": season_stats, "case_gaps": gaps, "seasons": seasons}
+
+
+# ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
 
@@ -617,6 +753,7 @@ def run_all() -> Dict[str, Any]:
     fao = load_fao_crops()
     cases = [run_seasonal_case(c) for c in seasonal_cases(fao)]
     cases.append(run_ottawa_daily())
+    cases += [run_v7_case(c, fao) for c in V7.CASES]
     import open_aquacrop
     return {"schema": "oac-fao-benchmark-v1", "engine_version": open_aquacrop.__version__,
             "common_gaps": COMMON_GAPS, "cases": cases}
@@ -646,12 +783,41 @@ def render_markdown(out: Mapping[str, Any]) -> str:
                  f"{_f(m['BioMass']['pbias_pct'], 0)} % | {_f(m['Tr']['pbias_pct'], 0)} % | "
                  f"{_f(m['E']['pbias_pct'], 0)} % | {_f(m['Drain']['pbias_pct'], 0)} % |")
     L.append("")
+    L.append("## Daily benchmarks (official AquaCrop v7 runs, `benchmarks/aquacrop_v7`)\n")
+    L.append("Daily NSE (RMSE) pooled over all days of all seasons, and seasonal yield agreement.\n")
+    L.append("| Case | Seasons | CC | Biomass | Soil water, profile | Soil water, 0-0.3 m | E (daily) | Tr (daily) | "
+             "Yield ref / sim (t/ha) | Yield PBIAS | Yield r |")
+    L.append("|---|---|---|---|---|---|---|---|---|---|---|")
+    for c in out["cases"]:
+        if c["kind"] != "v7_daily":
+            continue
+        dm = c["daily_metrics"]
+        cell = lambda k: f"{_f(dm[k]['nse'])} ({_f(dm[k]['rmse'], 1)})"  # noqa: E731
+        y = c["metrics"]["Yield"]
+        L.append(f"| {c['title']} | {c['n_seasons']} | {cell('CC')} | {cell('Biomass')} | {cell('SW_profile')} | "
+                 f"{cell('SW_top30')} | {cell('E')} | {cell('Tr')} | {_f(y['mean_ref'])} / {_f(y['mean_sim'])} | "
+                 f"{_f(y['pbias_pct'], 0)} % | {_f(y['r'])} |")
+    L.append("")
     for c in out["cases"]:
         L.append(f"### {c['title']}\n")
         L.append(f"Reference: `{c['reference']}` ({c['reference_model']}). "
                  f"Maximum daily mass-balance error in the open-aquacrop runs: "
                  f"{c['max_abs_balance_error_mm']:.1e} mm.\n")
-        if c["kind"] == "seasonal":
+        if c["kind"] == "v7_daily":
+            L.append(f"{c['n_seasons']} seasons, {c['n_days']} days. Daily, pooled:\n")
+            L.append("| Variable | Units | Mean ref | Mean sim | Bias | RMSE | NSE | r |")
+            L.append("|---|---|---|---|---|---|---|---|")
+            for k, m in c["daily_metrics"].items():
+                L.append(f"| {m['label']} | {m['units']} | {_f(m['mean_ref'])} | {_f(m['mean_sim'])} | "
+                         f"{_f(m['bias'])} | {_f(m['rmse'])} | {_f(m['nse'])} | {_f(m['r'])} |")
+            L.append("\nSeasonal:\n")
+            L.append("| Variable | Units | Mean ref | Mean sim | Bias | PBIAS | RMSE | NSE | r |")
+            L.append("|---|---|---|---|---|---|---|---|---|")
+            for k, lab, u in V7_SEASONAL:
+                m = c["metrics"][k]
+                L.append(f"| {lab} | {u} | {_f(m['mean_ref'])} | {_f(m['mean_sim'])} | {_f(m['bias'])} | "
+                         f"{_f(m['pbias_pct'], 0)} % | {_f(m['rmse'])} | {_f(m['nse'])} | {_f(m['r'])} |")
+        elif c["kind"] == "seasonal":
             fc = c["forcing_check"]
             L.append(f"Forcing check over the same windows: rain PBIAS {_f(fc['Rain']['pbias_pct'], 1)} %, "
                      f"ETo PBIAS {_f(fc['ETo']['pbias_pct'], 1)} %.\n")

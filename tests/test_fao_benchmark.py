@@ -26,10 +26,10 @@ class TestFaoBenchmarkHarness(unittest.TestCase):
         cls.cases = {c["id"]: c for c in cls.out["cases"]}
 
     def test_all_cases_ran(self):
-        self.assertEqual(len(self.cases), 7)
+        self.assertEqual(len(self.cases), 12)
         for c in self.cases.values():
             n = c.get("n_seasons", c.get("n_days"))
-            self.assertGreater(n, 20, c["id"])
+            self.assertGreaterEqual(n, 10, c["id"])
 
     def test_mass_balance_closes_in_every_benchmark_run(self):
         for c in self.cases.values():
@@ -49,6 +49,9 @@ class TestFaoBenchmarkHarness(unittest.TestCase):
         for cid in ("tunis_7_1_sandy_loam", "tunis_7_2_local_variety", "tunis_7_6_net_irrigation"):
             m = self.cases[cid]["metrics"]["Cycle"]
             self.assertLessEqual(m["rmse"], 1.0, cid)
+        for c in self.cases.values():
+            if c["kind"] == "v7_daily":
+                self.assertEqual(c["metrics"]["Cycle"]["rmse"], 0.0, c["id"])
         gd = self.cases["ottawa_v73_daily"]["metrics"]["GDD_day"]
         self.assertLess(gd["rmse"], 0.1)
 
