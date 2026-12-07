@@ -294,7 +294,7 @@ var OAC = (function () {
   }
 
   // cfg: {crop, soil, management:{irrigation, net_irrigation_threshold, mulch_cover, wetted_fraction,
-  //       fertility_stress, ece_dsm}, co2_ppm, initial_rel_wc, n_compartments}
+  //       fertility_stress, ece_dsm}, co2_ppm, initial_rel_wc, n_compartments, initial_theta}
   function Engine(cfg) {
     cfg = cfg || {};
     this.crop = typeof cfg.crop === "object" ? cfg.crop : CROP_PRESETS[cfg.crop || "maize"];
@@ -312,6 +312,15 @@ var OAC = (function () {
     this.dz = this.soil.z_max_m / this.n;
     this.z_root_max = Math.min(this.crop.z_root_max, this.soil.z_max_m);
     this.tau = drainageTau(this.soil.ksat_mm_day);
+    this.initial_theta = null;
+    if (cfg.initial_theta != null) {
+      if (cfg.initial_theta.length !== this.n) throw new Error("initial_theta needs " + this.n + " values");
+      var lo = 0.5 * this.soil.theta_pwp, hi = this.soil.theta_sat;
+      this.initial_theta = cfg.initial_theta.map(function (x) {
+        if (!(x >= lo - 1e-12 && x <= hi + 1e-12)) throw new Error("initial_theta values must lie in [" + lo + ", " + hi + "]");
+        return Math.min(hi, Math.max(lo, x));
+      });
+    }
   }
   Engine.prototype._overlap = function (l, zt, zb) {
     var a = l * this.dz, b = (l + 1) * this.dz;
@@ -350,7 +359,8 @@ var OAC = (function () {
   Engine.prototype.simulate = function (days) {
     var c = this.crop, s = this.soil, m = this.management, n = this.n, dz = this.dz, vol = dz * 1000.0;
     var theta = [], l;
-    for (l = 0; l < n; l++) theta.push(s.theta_pwp + this.initial_rel_wc * (s.theta_fc - s.theta_pwp));
+    if (this.initial_theta) theta = this.initial_theta.slice();
+    else for (l = 0; l < n; l++) theta.push(s.theta_pwp + this.initial_rel_wc * (s.theta_fc - s.theta_pwp));
     var thetaMin = 0.5 * s.theta_pwp;
     var fCo2 = co2WpFactor(this.co2_ppm, c.co2_sink_strength), fFert = 1.0 - m.fertility_stress;
     var ksSalt = salinityStressCoefficient(m.ece_dsm, c.ece_lower, c.ece_upper);

@@ -542,6 +542,11 @@ class OpenAquaCropEngine:
     initial_rel_wc:  initial water content of every compartment as a fraction of
                      the PWP->FC range (1.0 = field capacity, 0.0 = wilting point).
     n_compartments:  number of soil compartments L (default 10).
+    initial_theta:   optional explicit initial volumetric water content of each
+                     compartment (length ``n_compartments``, m3 m-3); overrides
+                     ``initial_rel_wc``. Each value must lie in
+                     [0.5 * theta_PWP, theta_SAT]. Used to carry soil water over
+                     between seasons or to impose a measured profile.
     """
 
     def __init__(
@@ -552,6 +557,7 @@ class OpenAquaCropEngine:
         co2_ppm: float = CO2_REF_PPM,
         initial_rel_wc: float = 1.0,
         n_compartments: int = N_COMPARTMENTS,
+        initial_theta: Optional[Sequence[float]] = None,
     ) -> None:
         self.crop: CropParams = CROP_PRESETS[crop] if isinstance(crop, str) else crop
         self.soil: SoilParams = SOIL_PRESETS[soil] if isinstance(soil, str) else soil
@@ -566,6 +572,15 @@ class OpenAquaCropEngine:
         self.dz = self.soil.z_max_m / self.n  # compartment thickness, m
         self.z_root_max = min(self.crop.z_root_max, self.soil.z_max_m)
         self.tau = drainage_tau(self.soil.ksat_mm_day)
+        self.initial_theta: Optional[List[float]] = None
+        if initial_theta is not None:
+            prof = [float(x) for x in initial_theta]
+            if len(prof) != self.n:
+                raise ValueError(f"initial_theta needs {self.n} values, got {len(prof)}")
+            lo, hi = 0.5 * self.soil.theta_pwp, self.soil.theta_sat
+            if any(not lo - 1e-12 <= x <= hi + 1e-12 for x in prof):
+                raise ValueError(f"initial_theta values must lie in [{lo}, {hi}]")
+            self.initial_theta = [_clamp(x, lo, hi) for x in prof]
 
     # -- geometry helpers ----------------------------------------------------
 
@@ -621,8 +636,10 @@ class OpenAquaCropEngine:
         c, s, m = self.crop, self.soil, self.management
         n, dz = self.n, self.dz
         vol = dz * 1000.0  # mm of water per unit theta in one compartment
-        theta = [s.theta_pwp + self.initial_rel_wc * (s.theta_fc - s.theta_pwp)] * n
-        theta = list(theta)
+        if self.initial_theta is not None:
+            theta = list(self.initial_theta)
+        else:
+            theta = [s.theta_pwp + self.initial_rel_wc * (s.theta_fc - s.theta_pwp)] * n
         theta_min = 0.5 * s.theta_pwp
         f_co2 = co2_wp_factor(self.co2_ppm, c.co2_sink_strength)
         f_fert = 1.0 - m.fertility_stress

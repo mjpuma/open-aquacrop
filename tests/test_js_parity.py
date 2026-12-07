@@ -28,6 +28,9 @@ CASES = [
      "window": [10, 60], "heat": 5.0, "mulch": 0.2, "co2": 300.0, "init": 0.3},
     {"crop": "sorghum", "soil": "silt_loam", "irrigation": "rainfed", "seed": 99, "rain": 0.0, "temp": 4.0,
      "window": [50, 70], "heat": 6.0, "mulch": 0.0, "co2": 700.0, "init": 0.5},
+    {"crop": "maize", "soil": "sandy_loam", "irrigation": "rainfed", "seed": 11, "rain": -0.2, "temp": 0.5,
+     "window": None, "heat": 0.0, "mulch": 0.0, "co2": 410.0, "init": 0.5,
+     "theta": [0.38, 0.30, 0.24, 0.20, 0.16, 0.12, 0.10, 0.08, 0.06, 0.05]},
 ]
 
 KEYS = ["precip", "eto", "irrigation", "runoff", "deep_percolation", "evaporation", "transpiration",
@@ -40,7 +43,7 @@ const out = cases.map(c => {
   const w = OAC.generateSyntheticWeather({seed: c.seed, climate: c.crop, rain_anomaly: c.rain, temp_anomaly: c.temp,
     drought_window: c.window, drought_heat_anomaly: c.heat});
   const e = new OAC.Engine({crop: c.crop, soil: c.soil, co2_ppm: c.co2, initial_rel_wc: c.init,
-    management: {irrigation: c.irrigation, mulch_cover: c.mulch}});
+    initial_theta: c.theta || null, management: {irrigation: c.irrigation, mulch_cover: c.mulch}});
   return e.simulate(w).daily;
 });
 process.stdout.write(JSON.stringify(out));
@@ -75,7 +78,8 @@ class TestJsPythonParity(unittest.TestCase):
                                            drought_heat_anomaly=case["heat"])
             eng = OpenAquaCropEngine(case["crop"], case["soil"],
                                      ManagementOptions(irrigation=case["irrigation"], mulch_cover=case["mulch"]),
-                                     co2_ppm=case["co2"], initial_rel_wc=case["init"])
+                                     co2_ppm=case["co2"], initial_rel_wc=case["init"],
+                                     initial_theta=case.get("theta"))
             py_daily = eng.simulate(w).daily
             self.assertEqual(len(js_daily), len(py_daily))
             for d_js, d_py in zip(js_daily, py_daily):

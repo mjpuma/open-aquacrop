@@ -161,6 +161,8 @@ open_aquacrop/engine.py      core engine (stdlib only)
 open_aquacrop/__init__.py    public API
 tests/test_water_balance.py  mass-balance, bounds, irrigation and fsc-shock-v1 tests
 tests/test_js_parity.py      Python vs JavaScript engine parity (needs node)
+tests/test_fao_benchmark.py  runs the FAO benchmark harness (alignment and invariants)
+benchmarks/                  FAO AquaCrop benchmark harness, reference data and results
 docs/FORMULATION.md          full mathematical specification
 index.html                   interactive web studio (GitHub Pages)
 AGENTS.md                    physical invariants for AI coding agents
@@ -173,12 +175,16 @@ AGENTS.md                    physical invariants for AI coding agents
 | Daily soil-water mass-balance closure (< 1e-6 mm, all presets) | Verified by unit tests (errors ~1e-13 mm) |
 | Compartment bounds $0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}$ | Verified by unit tests |
 | Python / JavaScript parity | Verified by unit test (when Node.js is available) |
-| Benchmark vs FAO AquaCrop v7.x `.OUT`: Tunis wheat | Planned |
-| Benchmark vs FAO AquaCrop v7.x `.OUT`: Davis maize | Planned |
-| Benchmark vs FAO AquaCrop v7.x `.OUT`: Hyderabad sorghum | Planned |
+| Benchmark harness vs official FAO AquaCrop output ([`benchmarks/`](benchmarks/README.md)) | Added: runs and reports, agreement not yet achieved |
+| Benchmark: Tunis wheat, FAO Training Handbook Ex. 7.1-7.6 (AquaCrop 6.1, 22-23 seasons each) | Phenology and forcing match; yield bias −50 % to +15 % ([results](benchmarks/RESULTS.md)) |
+| Benchmark: Brussels potato, Ex. 9.1 (AquaCrop 6.1, 30 seasons) | Yield bias −5 %, NSE 0.87 ([results](benchmarks/RESULTS.md)) |
+| Benchmark: Ottawa alfalfa, daily (AquaCrop v7.3 reference test case) | Soil water NSE 0.89; canopy cover too high ([results](benchmarks/RESULTS.md)) |
+| Benchmark vs AquaCrop v7.x: Davis maize, Hyderabad sorghum | Planned (no public reference output found yet) |
 | Groundwater capillary rise, ponding/bunds, salt transport | Not implemented |
 
-Until the benchmarks are complete, treat results as illustrative.
+The benchmarks show structural gaps that are listed in
+[`benchmarks/README.md`](benchmarks/README.md#findings-open-aquacrop-010-december-2026).
+Until they are closed, treat results as illustrative.
 
 ## Citation
 
