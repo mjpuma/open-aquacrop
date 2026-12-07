@@ -225,6 +225,19 @@ with $`K_{s,j} = 1 - S_{\mathrm{rel},j}`$ when $`f_{\mathrm{shape},j} = 0`$. Can
 uses $`(p_{\mathrm{upper,exp}}, p_{\mathrm{lower,exp}})`$; stomatal closure and early
 senescence use $`p_{\mathrm{lower}} = 1`$.
 
+The thresholds are adjusted each day to evaporative demand (FAO-56 Annex 8;
+AquaCrop default, crop flag `p_eto_adjust`), so that the crop tolerates more
+depletion when $`ET_{o}`$ is low and less when it is high:
+
+```math
+p_{\mathrm{adj}} = \mathrm{clip}\!\Big(p + 0.04\,(5 - ET_{o,t})\,\log_{10}(10 - 9p),\,0,\,1\Big),
+\qquad\qquad (12b)
+```
+
+applied to $`p_{\mathrm{upper,exp}}`$, $`p_{\mathrm{lower,exp}}`$, $`p_{\mathrm{upper,sto}}`$ and
+$`p_{\mathrm{upper,sen}}`$ (the last capped at 0.98, so that senescence remains possible
+before the wilting point, as in AquaCrop). A threshold of 1 is unchanged.
+
 ### 6.2 Cold transpiration stress
 
 With $`GD_{\mathrm{up}}`$ the daily thermal time above which no cold stress occurs,
@@ -475,7 +488,7 @@ and are the first candidates for revision during benchmarking:
   soil-salt transport; salinity is a constant root-zone $`EC_e`$.
 - Runoff uses the standard USDA-SCS initial abstraction $`I_a = 0.2\,S`$; the
   infiltration of a day is routed in a single drainage cascade.
-- Depletion thresholds $`p`$ are not adjusted for evaporative demand; no aeration
+- No aeration
   stress, no temperature stress on biomass ($`K_{s,b}`$), and no water-stress
   effects on the harvest index beyond those acting through biomass.
 - The harvest index builds up linearly (no logistic lag phase); pollination

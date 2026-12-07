@@ -120,6 +120,7 @@ class CropParams:
     t_heat_lethal: float  # Tmax at which pollination fails completely, degC
     ece_lower: float  # soil salinity ECe threshold (dS m-1), no stress below
     ece_upper: float  # ECe at which stress is complete
+    p_eto_adjust: bool = True  # adjust p thresholds to daily ETo (AquaCrop default), Eq. (12b)
 
 
 @dataclass(frozen=True)
@@ -449,6 +450,16 @@ def water_stress_coefficient(d_rel: float, p_upper: float, p_lower: float, f_sha
     return _clamp(1.0 - (math.exp(s_rel * f_shape) - 1.0) / (math.exp(f_shape) - 1.0), 0.0, 1.0)
 
 
+def adjust_p_to_eto(p: float, eto: float) -> float:
+    """Depletion threshold adjusted to evaporative demand (FAO-56 / AquaCrop). Eq. (12b).
+
+    p_adj = p + 0.04 (5 - ETo) log10(10 - 9 p), clipped to [0, 1]. Thresholds rise
+    when ETo < 5 mm/d (the crop tolerates more depletion) and fall when ETo > 5 mm/d.
+    A threshold of 1 is unchanged.
+    """
+    return _clamp(p + 0.04 * (5.0 - eto) * math.log10(10.0 - 9.0 * p), 0.0, 1.0)
+
+
 def cold_stress_coefficient(gdd_day: float, gdd_cold_upper: float) -> float:
     """Cold transpiration stress Ks,cold from daily thermal time. Eq. (13)."""
     if gdd_cold_upper <= 0.0:
@@ -742,9 +753,17 @@ class OpenAquaCropEngine:
             # 5. Water stress coefficients (post-infiltration root zone) --------------------
             taw, dr = self._root_zone(theta, zr)
             d_rel = dr / taw if taw > 0.0 else 0.0
-            ks_exp = water_stress_coefficient(d_rel, c.p_exp_upper, c.p_exp_lower, c.f_shape_exp)
-            ks_sto = water_stress_coefficient(d_rel, c.p_sto_upper, 1.0, c.f_shape_sto)
-            ks_sen = water_stress_coefficient(d_rel, c.p_sen_upper, 1.0, c.f_shape_sen)
+            if c.p_eto_adjust:
+                p_exp_up = adjust_p_to_eto(c.p_exp_upper, w.eto)
+                p_exp_lo = adjust_p_to_eto(c.p_exp_lower, w.eto)
+                p_sto_up = adjust_p_to_eto(c.p_sto_upper, w.eto)
+                p_sen_up = min(adjust_p_to_eto(c.p_sen_upper, w.eto), 0.98)
+            else:
+                p_exp_up, p_exp_lo = c.p_exp_upper, c.p_exp_lower
+                p_sto_up, p_sen_up = c.p_sto_upper, c.p_sen_upper
+            ks_exp = water_stress_coefficient(d_rel, p_exp_up, p_exp_lo, c.f_shape_exp)
+            ks_sto = water_stress_coefficient(d_rel, p_sto_up, 1.0, c.f_shape_sto)
+            ks_sen = water_stress_coefficient(d_rel, p_sen_up, 1.0, c.f_shape_sen)
             ks_cold = cold_stress_coefficient(dgdd, c.gdd_cold_upper)
 
             # 6. Green canopy cover ---------------------------------------------------------
@@ -983,7 +1002,7 @@ __all__ = [
     "CropParams", "SoilParams", "ManagementOptions", "WeatherDay", "IRRIGATION_MODES",
     "CROP_PRESETS", "SOIL_PRESETS", "CLIMATE_PRESETS", "SEASON_DAYS",
     "Mulberry32", "generate_synthetic_weather", "extraterrestrial_radiation", "hargreaves_eto",
-    "growing_degree_days", "water_stress_coefficient", "cold_stress_coefficient",
+    "growing_degree_days", "water_stress_coefficient", "adjust_p_to_eto", "cold_stress_coefficient",
     "salinity_stress_coefficient", "heat_pollination_coefficient", "co2_wp_factor",
     "micro_advection_cc", "drainage_tau", "curve_number_runoff",
     "SimulationResult", "OpenAquaCropEngine",

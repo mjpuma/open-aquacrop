@@ -262,6 +262,11 @@ var OAC = (function () {
     if (Math.abs(f) < 1e-9) return 1.0 - s;
     return clamp(1.0 - (Math.exp(s * f) - 1.0) / (Math.exp(f) - 1.0), 0.0, 1.0);
   }
+  // Eq. (12b): depletion threshold adjusted to daily ETo (FAO-56 / AquaCrop)
+  function adjustPToEto(p, eto) {
+    return clamp(p + 0.04 * (5.0 - eto) * Math.log10(10.0 - 9.0 * p), 0.0, 1.0);
+  }
+
   function coldStressCoefficient(gddDay, up) {
     if (up <= 0.0) return 1.0;
     return waterStressCoefficient(1.0 - gddDay / up, 0.0, 1.0, COLD_SHAPE);
@@ -439,9 +444,16 @@ var OAC = (function () {
       // 5. stresses
       var rz = this._rootZone(theta, zr), taw = rz[0], dr = rz[1];
       var dRel = taw > 0.0 ? dr / taw : 0.0;
-      var ksExp = waterStressCoefficient(dRel, c.p_exp_upper, c.p_exp_lower, c.f_shape_exp);
-      var ksSto = waterStressCoefficient(dRel, c.p_sto_upper, 1.0, c.f_shape_sto);
-      var ksSen = waterStressCoefficient(dRel, c.p_sen_upper, 1.0, c.f_shape_sen);
+      var pExpUp = c.p_exp_upper, pExpLo = c.p_exp_lower, pStoUp = c.p_sto_upper, pSenUp = c.p_sen_upper;
+      if (c.p_eto_adjust !== false) {
+        pExpUp = adjustPToEto(c.p_exp_upper, w.eto);
+        pExpLo = adjustPToEto(c.p_exp_lower, w.eto);
+        pStoUp = adjustPToEto(c.p_sto_upper, w.eto);
+        pSenUp = Math.min(adjustPToEto(c.p_sen_upper, w.eto), 0.98);
+      }
+      var ksExp = waterStressCoefficient(dRel, pExpUp, pExpLo, c.f_shape_exp);
+      var ksSto = waterStressCoefficient(dRel, pStoUp, 1.0, c.f_shape_sto);
+      var ksSen = waterStressCoefficient(dRel, pSenUp, 1.0, c.f_shape_sen);
       var ksCold = coldStressCoefficient(dgdd, c.gdd_cold_upper);
 
       // 6. canopy
