@@ -56,7 +56,14 @@ from open_aquacrop import (  # noqa: E402
     SoilParams,
 )
 
-N_COMP = 12  # AquaCrop uses 12 soil compartments
+N_COMP = 12  # minimum number of compartments (AquaCrop uses 12)
+
+
+def n_comp(depth_m: float) -> int:
+    """Uniform compartments of about 0.10 m, the thickness of AquaCrop's top compartments
+    and of the top-soil layer used in the stress rule (Eq. 11b). Numerical resolution
+    only: no parameter changes."""
+    return max(N_COMP, int(round(depth_m / 0.10)))
 
 # ---------------------------------------------------------------------------
 # FAO crop parameters (transcribed from FAO AquaCrop default crop files; see
@@ -275,14 +282,16 @@ COMMON_GAPS = [
     "over the yield-formation period (YldForm GDD) and caps HI at HI0 once reached.",
     "No water-stress adjustment of HI (dHI_pre, a_HI, b_HI) and no cold-stress "
     "pollination failure (Tmin_up/Tmin_lo).",
-    "Stress thresholds p are not adjusted for daily ETo (AquaCrop ETadj = 1).",
     "Root deepening is linear in GDD; AquaCrop uses the shape factor fshape_r and the "
     "maximum root water extraction SxTop/SxBot rather than a fixed 40-30-20-10 pattern.",
     "Soil evaporation uses a fixed 0.15 m evaporating layer; AquaCrop expands the "
     "evaporating layer between 0.15 and 0.30 m in Stage 2 and applies a late-season "
     "canopy-shading adjustment.",
-    "No crop-coefficient ageing (fage) or post-senescence reduction of KcTr,x.",
+    "Runoff uses the soil's CN without AquaCrop's wetness adjustment between CN I and CN III.",
     "No germination condition and no aeration (waterlogging) stress.",
+    "Layered soils are replaced by one thickness-weighted uniform soil (harmonic-mean Ksat).",
+    "Soil fertility stress scales WP only; AquaCrop also reduces CGC and CCx and adds a "
+    "canopy decline.",
 ]
 
 SEASONAL_VARS = [
@@ -365,11 +374,11 @@ def _engine(case: Mapping[str, Any], soil: SoilParams, co2: float,
     if init is not None:
         kw["initial_theta"] = init
     elif ic[0] == "depth":
-        kw["initial_theta"] = depth_interpolated_theta(ic[1], soil, N_COMP)
+        kw["initial_theta"] = depth_interpolated_theta(ic[1], soil, n_comp(soil.z_max_m))
     else:
         kw["initial_rel_wc"] = ic[1]
     return OpenAquaCropEngine(crop or case["crop"], soil, management=mgmt, co2_ppm=co2,
-                              n_compartments=N_COMP, **kw)
+                              n_compartments=n_comp(soil.z_max_m), **kw)
 
 
 def _sum_daily(daily: Sequence[Mapping[str, Any]], last: int) -> Dict[str, float]:
@@ -401,7 +410,7 @@ def run_seasonal_case(case: Mapping[str, Any]) -> Dict[str, Any]:
                 sowing = dt.date(day1.year + 1, m, d)
             init = carry
             if init is None:
-                init = [soil.theta_pwp + case["ic"][1] * (soil.theta_fc - soil.theta_pwp)] * N_COMP
+                init = [soil.theta_pwp + case["ic"][1] * (soil.theta_fc - soil.theta_pwp)] * n_comp(soil.z_max_m)
             n_fallow = (sowing - day1).days
             if n_fallow > 0:
                 fres = _engine(case, soil, co2, init=init, crop=fallow_crop, irrigate=False).simulate(
@@ -551,7 +560,7 @@ def run_ottawa_daily() -> Dict[str, Any]:
                for i, r in enumerate(ref)]
     co2 = sum(r["CO2"] for r in ref) / len(ref)
     eng = OpenAquaCropEngine(crop, soil, ManagementOptions(fertility_stress=0.5), co2_ppm=co2,
-                             initial_rel_wc=1.0, n_compartments=N_COMP)
+                             initial_rel_wc=1.0, n_compartments=n_comp(soil.z_max_m))
     res = eng.simulate(weather, record_theta=True)
     sim = res.daily
     # Root-zone-independent comparison: water stored in the top 1.0 m and in the whole 3 m.
@@ -563,7 +572,7 @@ def run_ottawa_daily() -> Dict[str, Any]:
         return tot
 
     def store_sim(d: Mapping[str, Any], zb: float) -> float:
-        dz = soil.z_max_m / N_COMP
+        dz = soil.z_max_m / n_comp(soil.z_max_m)
         return sum(max(0.0, min((l + 1) * dz, zb) - l * dz) * th * 1000.0 for l, th in enumerate(d["theta"]))
 
     series = {
@@ -672,7 +681,8 @@ def run_v7_case(case: Mapping[str, Any], fao: Mapping[str, Any]) -> Dict[str, An
     mids, runs = read_v7_day(os.path.join(V7_DIR, case["id"] + "_day.csv.gz"))
     bounds = _bounds_from_mids(mids)
     clim = read_climate_txt(os.path.join(REF, case["climate"]))
-    dz = soil.z_max_m / N_COMP
+    NC = n_comp(soil.z_max_m)
+    dz = soil.z_max_m / NC
 
     def top_ref(r: Mapping[str, float], zb: float) -> float:
         return sum(max(0.0, min(bounds[i + 1], zb) - bounds[i]) * r[f"WC{i + 1:02d}"] * 10.0
@@ -689,10 +699,10 @@ def run_v7_case(case: Mapping[str, Any], fao: Mapping[str, Any]) -> Dict[str, An
         co2 = sum(r["CO2"] for r in rows) / len(rows)
         kw: Dict[str, Any] = {}
         if case["ic"][0] == "layers":
-            kw["initial_theta"] = _layer_overlap_theta(V7.layer_profile(case["ic"], depth), soil, N_COMP)
+            kw["initial_theta"] = _layer_overlap_theta(V7.layer_profile(case["ic"], depth), soil, NC)
         else:
             kw["initial_rel_wc"] = case["ic"][1]
-        eng = OpenAquaCropEngine(crop, soil, ManagementOptions(), co2_ppm=co2, n_compartments=N_COMP, **kw)
+        eng = OpenAquaCropEngine(crop, soil, ManagementOptions(), co2_ppm=co2, n_compartments=NC, **kw)
         res = eng.simulate(weather_slice(clim, sow, len(rows)), record_theta=True)
         max_err = max(max_err, res.summary["max_abs_balance_error_mm"])
         sim = res.daily

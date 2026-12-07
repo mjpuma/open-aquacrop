@@ -207,6 +207,19 @@ D_{r,t} = \max\!\Big(0,\; 1000 \sum_{l} \lambda_l(Z_{r,t})\,(\theta_{\mathrm{FC}
 \qquad\qquad (11)
 ```
 
+The stress coefficients below use the depletion of the top soil instead when that
+layer (thickness $`z_{\mathrm{top}} = 0.10`$ m, AquaCrop's default) is relatively wetter
+than the whole root zone, e.g. after light rain:
+
+```math
+D_{\mathrm{rel},t}^{\mathrm{stress}} = \min\!\left(D_{\mathrm{rel},t},\; \frac{D_{r,t}(z_{\mathrm{top}})}{TAW_t(z_{\mathrm{top}})}\right)
+\quad \text{if } Z_{r,t} > z_{\mathrm{top}},
+\qquad\qquad (11b)
+```
+
+where $`D_{r,t}(z)`$ and $`TAW_t(z)`$ are Eqs. (10)-(11) evaluated over the depth $`z`$.
+Irrigation scheduling (Section 4) keeps using the whole root zone.
+
 ### 6.1 Water stress
 
 For process $`j \in \{\mathrm{exp}, \mathrm{sto}, \mathrm{sen}\}`$ with upper and lower
@@ -214,7 +227,7 @@ depletion thresholds $`p_{\mathrm{upper},j} < p_{\mathrm{lower},j}`$ and shape f
 $`f_{\mathrm{shape},j}`$ (Hsiao et al., 2009, Eq. 6; Raes et al., 2009):
 
 ```math
-S_{\mathrm{rel},j} = \mathrm{clip}\!\left(\frac{D_{\mathrm{rel},t} - p_{\mathrm{upper},j}}{p_{\mathrm{lower},j} - p_{\mathrm{upper},j}},\,0,\,1\right),
+S_{\mathrm{rel},j} = \mathrm{clip}\!\left(\frac{D_{\mathrm{rel},t}^{\mathrm{stress}} - p_{\mathrm{upper},j}}{p_{\mathrm{lower},j} - p_{\mathrm{upper},j}},\,0,\,1\right),
 \qquad
 K_{s,j,t} = 1 - \frac{e^{S_{\mathrm{rel},j}\,f_{\mathrm{shape},j}} - 1}{e^{f_{\mathrm{shape},j}} - 1}
 \in [0, 1],
@@ -286,30 +299,47 @@ updates are exact solutions of $`CC = CC_0 e^{CGC\,t}`$ and
 $`CC = CC_x - 0.25\,CC_x^2 / CC_0\, e^{-CGC\,t}`$, continuous in value and slope at
 $`0.5\,CC_x`$.
 
-Canopy decline occurs during natural senescence ($`GDD_t \ge GDD_{\mathrm{sen}}`$) or,
-before it, whenever $`K_{s,\mathrm{sen}} < 1`$ (early, drought-induced senescence). The
-effective decline coefficient is
+Canopy decline follows AquaCrop v7 (Raes et al., 2009; Steduto et al., 2009, Eq. 5 with
+the AquaCrop normalisation $`3.33/(CC_x + 2.29)`$).
+
+*Late-season (natural) senescence.* From $`GDD_{\mathrm{sen}}`$ on, with $`CC_{\mathrm{sen}}`$ the
+canopy cover on the day senescence starts,
 
 ```math
-CDC_{\mathrm{eff}} = CDC\,(2 - K_{s,\mathrm{sen}})\qquad \text{for } GDD_t \ge GDD_{\mathrm{sen}}\ \ \text{(stress-accelerated)}
+CC_t = \min\!\left(CC_{t-1},\; CC_{\mathrm{sen}}\left[1 - 0.05\left(e^{\,3.33\,CDC\,(GDD_t - GDD_{\mathrm{sen}})/(CC_x + 2.29)} - 1\right)\right]\right).
+\qquad\qquad (17a)
 ```
+
+*Water-stress (early) senescence.* Senescence is triggered on any day with
+$`K_{s,\mathrm{sen}} < 1`$, except while the seedling is protected (from emergence until
+$`CC > 1.25\,CC_0`$). Each stress episode starts its own decline curve from the canopy
+cover $`CC_{\mathrm{top}}`$ at its onset, with the decline coefficient reduced by the degree of
+stress, $`CDC_{\mathrm{adj}} = CDC\,(1 - K_{s,\mathrm{sen}}^{8})`$ and
+$`k = 3.33\,CDC_{\mathrm{adj}}/(CC_{\mathrm{top}} + 2.29)`$. The step finds the time $`\tau`$ on that
+curve that gives $`CC_{t-1}`$ and advances it by $`\Delta GDD_t`$:
 
 ```math
-CDC_{\mathrm{eff}} = CDC\,(1 - K_{s,\mathrm{sen}}^{8})\qquad \text{for } GDD_t < GDD_{\mathrm{sen}}\ \ \text{(early senescence)}
+\tau = \frac{1}{k}\ln\!\left(1 + \frac{1 - CC_{t-1}/CC_{\mathrm{top}}}{0.05}\right),
+\qquad
+CC_t = CC_{\mathrm{top}}\left[1 - 0.05\left(e^{\,k(\tau + \Delta GDD_t)} - 1\right)\right].
+\qquad\qquad (17b)
 ```
 
-and Steduto et al. (2009, Eq. 5), $`CC = CC_{x,\mathrm{act}}\left[1 - 0.05\left(e^{CDC\,t/CC_{x,\mathrm{act}}} - 1\right)\right]`$,
-is advanced incrementally:
+A day without senescence stress ends the episode, and the canopy may then grow again by
+Eqs. (15)-(16). In late season the canopy follows the lower of Eqs. (17a) and (17b).
+
+*Dormancy.* Before late season, a canopy that would fall below $`CC_0`$ is held at
+$`CC_0`$ while the reference evapotranspiration summed over those days stays within
+$`\Sigma ET_{o,\mathrm{dorm}}`$ (crop parameter, default 50 mm); beyond it the crop wilts
+permanently:
 
 ```math
-CC_t = CC_{x,\mathrm{act}}\left[1 - 0.05\left(\left(1 + 20\,u_{t-1}\right)
-e^{CDC_{\mathrm{eff}}\,\Delta GDD_t / CC_{x,\mathrm{act}}} - 1\right)\right],
-\qquad u_{t-1} = 1 - \frac{CC_{t-1}}{CC_{x,\mathrm{act}}},
-\qquad\qquad (17)
+CC_t = CC_0 \ \text{ while } \textstyle\sum ET_o \le \Sigma ET_{o,\mathrm{dorm}}, \qquad CC_t = 0 \ \text{ (wilted) otherwise.}
+\qquad\qquad (17c)
 ```
 
-where $`CC_{x,\mathrm{act}}`$ is the largest canopy cover reached so far. The canopy is
-considered dead once $`CC_t < 0.001`$.
+The canopy is considered dead once $`CC_t < 0.001`$. $`CC_{x,\mathrm{act}}`$ denotes the largest
+canopy cover reached so far.
 
 ## 8. Evapotranspiration partitioning
 
@@ -323,14 +353,30 @@ CC_t^{*} = \mathrm{clip}\!\left(1.72\,CC_t - CC_t^2 + 0.30\,CC_t^3,\,0,\,1\right
 
 ### 8.2 Crop transpiration
 
+The crop transpiration coefficient declines with crop age after full canopy
+($`GDD_{\mathrm{full}}`$, the thermal time at which an unstressed canopy reaches
+$`0.98\,CC_x`$) by a cumulative $`f_{\mathrm{age}}`$ (crop parameter, AquaCrop v7 default 11 %)
+at maturity, and with elevated CO₂ (AquaCrop v7):
+
 ```math
-T_{r,\mathrm{pot},t} = ET_{o,t}\,K_{c,\mathrm{Tr},x}\,CC_t^{*}\,K_{s,\mathrm{cold},t}\,K_{s,\mathrm{salt}},
+K_{c,\mathrm{Tr},t} = \left[K_{c,\mathrm{Tr},x} - \frac{e^{t_{\mathrm{rel}}} - 1}{e - 1}\,\frac{f_{\mathrm{age}}}{100}\,CC_{x,\mathrm{act}}\right]
+\left[1 - 0.05\,\frac{\max(0,\,[\mathrm{CO_2}] - 369.41)}{550 - 369.41}\right],
+\qquad t_{\mathrm{rel}} = \mathrm{clip}\!\left(\frac{GDD_t - GDD_{\mathrm{full}}}{GDD_{\mathrm{mat}} - GDD_{\mathrm{full}}},0,1\right).
+\qquad\qquad (19a)
+```
+
+Once part of the canopy has withered, transpiration falls in proportion,
+$`f_{\mathrm{sen},t} = CC_t/CC_{x,\mathrm{act}}`$ when $`CC_t < CC_{x,\mathrm{act}}`$ and 1 otherwise
+(Eq. 19b), so that
+
+```math
+T_{r,\mathrm{pot},t} = ET_{o,t}\,K_{c,\mathrm{Tr},t}\,CC_t^{*}\,f_{\mathrm{sen},t}\,K_{s,\mathrm{cold},t}\,K_{s,\mathrm{salt}},
 \qquad
 T_{r,t}^{\mathrm{req}} = T_{r,\mathrm{pot},t}\,K_{s,\mathrm{sto},t},
 \qquad\qquad (19)
 ```
 
-so that $`T_{r,t} = ET_{o,t} K_{c,\mathrm{Tr},x} CC_t^{*} K_{s,\mathrm{sto},t} K_{s,\mathrm{cold},t}`$
+so that $`T_{r,t} = ET_{o,t} K_{c,\mathrm{Tr},t} CC_t^{*} f_{\mathrm{sen},t} K_{s,\mathrm{sto},t} K_{s,\mathrm{cold},t}`$
 (times $`K_{s,\mathrm{salt}}`$) whenever the root zone can supply it.
 
 ### 8.3 Root water uptake (40-30-20-10 sink)
@@ -486,22 +532,35 @@ and are the first candidates for revision during benchmarking:
 - No capillary rise from a shallow groundwater table, no surface ponding or bunds
   (the rice preset is therefore an aerobic, non-ponded approximation), and no
   soil-salt transport; salinity is a constant root-zone $`EC_e`$.
-- Runoff uses the standard USDA-SCS initial abstraction $`I_a = 0.2\,S`$; the
-  infiltration of a day is routed in a single drainage cascade.
-- No aeration
-  stress, no temperature stress on biomass ($`K_{s,b}`$), and no water-stress
-  effects on the harvest index beyond those acting through biomass.
+- Runoff uses the standard USDA-SCS initial abstraction $`I_a = 0.2\,S`$ with the
+  curve number of the soil, without AquaCrop's wetness adjustment between
+  $`CN_I`$ and $`CN_{III}`$; the infiltration of a day is routed in a single
+  drainage cascade. Benchmarks show too little runoff on low-CN soils.
+- Soil evaporation uses a fixed evaporating layer and does not include
+  AquaCrop's late-season adjustment of $`K_{ex}`$ for the sheltering effect of a
+  dying canopy, so evaporation and the water content of the top 0.3 m drift late
+  in the season.
+- No germination delay: the crop emerges on its GDD date even in a dry seedbed.
+- No aeration stress, no temperature stress on biomass ($`K_{s,b}`$), and no
+  water-stress effects on the harvest index beyond those acting through biomass.
 - The harvest index builds up linearly (no logistic lag phase); pollination
   failure is driven by heat only.
-- Soil fertility stress scales $`WP^{*}`$ only (no effect on $`CC_x`$ or $`CGC`$).
+- Soil fertility stress scales $`WP^{*}`$ only (no effect on $`CC_x`$, $`CGC`$ or
+  canopy decline).
+- The soil profile is uniform: layered soils must be represented by one set of
+  hydraulic properties.
 - Crop and soil presets are illustrative values within published AquaCrop ranges,
   not calibrated cultivar or soil files.
 
-**Validation status.** Daily mass-balance closure (Eq. 29) and state bounds
-(Eq. 30) are verified. Agreement with official FAO AquaCrop v7.x `.OUT` files has
-**not** been tested; benchmarking against the FAO reference cases (Tunis wheat,
-Davis maize, Hyderabad sorghum) is planned. Results should be treated as
-illustrative until that benchmarking is complete.
+**Validation status: alpha, not yet verified against FAO AquaCrop v7.x `.OUT`
+files.** Daily mass-balance closure (Eq. 29) and state bounds (Eq. 30) are
+verified on every run. `benchmarks/fao_benchmark.py` compares the engine with
+AquaCrop 6.1 season outputs (FAO Training Handbook Tunis wheat and Brussels
+potato) and with daily outputs of the official open-source AquaCrop (KU Leuven,
+v7.3 test case and five Tunis, Champion and Hyderabad cases); the current
+numbers are in `benchmarks/RESULTS.md`. Canopy cover and transpiration agree
+closely in the water-driven cases, but the gaps listed above remain, so no
+benchmark is yet claimed to pass and results should be treated as illustrative.
 
 ## References
 

@@ -59,6 +59,9 @@ KEX: float = 1.10
 EVAP_DECLINE_FK: float = 4.0
 #: Thickness of the evaporating surface soil layer, m.
 Z_EVAP_M: float = 0.15
+#: Thickness of the top soil whose depletion is used for stress when it is relatively
+#: wetter than the whole root zone (AquaCrop default ThicknessTopSWC = 10 cm), m.
+Z_TOP_SWC_M: float = 0.10
 #: Thickness of the topsoil layer used for the antecedent-moisture CN adjustment, m.
 Z_CN_M: float = 0.30
 #: Fractions of root water uptake drawn from successive root-zone quarters (top -> bottom).
@@ -121,6 +124,8 @@ class CropParams:
     ece_lower: float  # soil salinity ECe threshold (dS m-1), no stress below
     ece_upper: float  # ECe at which stress is complete
     p_eto_adjust: bool = True  # adjust p thresholds to daily ETo (AquaCrop default), Eq. (12b)
+    kc_decline_pct: float = 11.0  # cumulative ageing decline of KcTr,x at maturity, % (AquaCrop v7), Eq. (19a)
+    eto_dormancy_mm: float = 50.0  # sum of ETo a dormant (CC0) canopy survives before wilting, Eq. (17c)
 
 
 @dataclass(frozen=True)
@@ -450,6 +455,58 @@ def water_stress_coefficient(d_rel: float, p_upper: float, p_lower: float, f_sha
     return _clamp(1.0 - (math.exp(s_rel * f_shape) - 1.0) / (math.exp(f_shape) - 1.0), 0.0, 1.0)
 
 
+def natural_senescence_cc(cc_start: float, cdc: float, ccx: float, gdd_since_sen: float) -> float:
+    """Late-season canopy decline (AquaCrop v7). Eq. (17a).
+
+    CC = CC_start [1 - 0.05 (exp(3.33 CDC / (CCx + 2.29) * t) - 1)], with t the thermal
+    time since the start of senescence and CC_start the canopy cover at that moment.
+    """
+    k = 3.33 * cdc / (ccx + 2.29)
+    return max(0.0, cc_start * (1.0 - 0.05 * (math.exp(k * gdd_since_sen) - 1.0)))
+
+
+def early_senescence_cc(cc_prev: float, cc_top: float, cdc_adj: float, dgdd: float) -> float:
+    """One step of water-stress (early) canopy senescence (AquaCrop v7). Eq. (17b).
+
+    The decline curve CC = CC_top [1 - 0.05 (exp(k t) - 1)], k = 3.33 CDC_adj / (CC_top + 2.29),
+    starts from the canopy cover CC_top at the onset of each stress episode; the step
+    finds the time on that curve that gives ``cc_prev`` and advances it by ``dgdd``.
+    """
+    if cdc_adj <= 0.0:
+        return cc_prev
+    if cc_top < 0.001:
+        return 0.0
+    k = 3.33 * cdc_adj / (cc_top + 2.29)
+    frac = _clamp(cc_prev / cc_top, 0.0, 1.0)
+    t = math.log(1.0 + (1.0 - frac) / 0.05) / k
+    return max(0.0, cc_top * (1.0 - 0.05 * (math.exp(k * (t + dgdd)) - 1.0)))
+
+
+def kc_tr_adjusted(kc_tr_x: float, kc_decline_pct: float, ccx_act: float, gdd: float,
+                   gdd_full_canopy: float, gdd_maturity: float, co2_ppm: float) -> float:
+    """Crop transpiration coefficient after ageing and CO2 effects (AquaCrop v7). Eq. (19a).
+
+    After full canopy, KcTr,x declines along an exponential curve to a cumulative
+    ``kc_decline_pct`` % (times the largest canopy cover) at maturity; above 369.41 ppm
+    it falls by 5 % per (550 - 369.41) ppm (stomatal closure under elevated CO2).
+    """
+    kc = kc_tr_x
+    if gdd > gdd_full_canopy and gdd_maturity > gdd_full_canopy:
+        t_rel = min(1.0, (gdd - gdd_full_canopy) / (gdd_maturity - gdd_full_canopy))
+        kc -= (math.exp(t_rel) - 1.0) / (math.e - 1.0) * (kc_decline_pct / 100.0) * ccx_act
+    if co2_ppm > CO2_REF_PPM:
+        kc *= 1.0 - 0.05 * (co2_ppm - CO2_REF_PPM) / (550.0 - CO2_REF_PPM)
+    return max(0.0, kc)
+
+
+def gdd_to_full_canopy(c: "CropParams") -> float:
+    """Thermal time from sowing until CC reaches 0.98 CCx without stress (AquaCrop)."""
+    if c.cgc <= 0.0 or c.cc0 <= 0.0 or c.cc0 >= c.ccx:
+        return c.gdd_emergence
+    g = c.gdd_emergence + round(math.log((0.25 * c.ccx * c.ccx / c.cc0) / (0.02 * c.ccx)) / c.cgc)
+    return min(g, c.gdd_maturity)
+
+
 def adjust_p_to_eto(p: float, eto: float) -> float:
     """Depletion threshold adjusted to evaporative demand (FAO-56 / AquaCrop). Eq. (12b).
 
@@ -657,6 +714,7 @@ class OpenAquaCropEngine:
             theta = [s.theta_pwp + self.initial_rel_wc * (s.theta_fc - s.theta_pwp)] * n
         theta_min = 0.5 * s.theta_pwp
         f_co2 = co2_wp_factor(self.co2_ppm, c.co2_sink_strength)
+        gdd_full = gdd_to_full_canopy(c)
         f_fert = 1.0 - m.fertility_stress
         ks_salt = salinity_stress_coefficient(m.ece_dsm, c.ece_lower, c.ece_upper)
         mulch_factor = 1.0 - MULCH_ALPHA * m.mulch_cover
@@ -673,6 +731,11 @@ class OpenAquaCropEngine:
         emerged = False
         matured = False
         canopy_dead = False
+        sen_on = False  # inside a water-stress senescence episode
+        protected = False  # seedling protected from senescence until CC > 1.25 CC0
+        cc_top = 0.0  # canopy cover at the onset of that episode
+        sum_eto_stress = 0.0  # ETo summed while the canopy is held dormant at CC0
+        cc_late: Optional[float] = None  # canopy cover when late-season senescence starts
         maturity_day: Optional[int] = None
         w_surf = 0.0  # Stage-1 readily evaporable water store, mm
         last_wet_by_irrigation = False
@@ -703,6 +766,7 @@ class OpenAquaCropEngine:
                     emerged = True
                     cc = c.cc0
                     ccx_act = c.cc0
+                    protected = True
             zr = self.root_depth(gdd)
 
             # 2. Irrigation decision (start-of-day state) -----------------------------
@@ -753,6 +817,12 @@ class OpenAquaCropEngine:
             # 5. Water stress coefficients (post-infiltration root zone) --------------------
             taw, dr = self._root_zone(theta, zr)
             d_rel = dr / taw if taw > 0.0 else 0.0
+            # Stress uses the top soil when it is relatively wetter than the root zone. Eq. (11b)
+            d_rel_stress = d_rel
+            if zr > Z_TOP_SWC_M:
+                taw_top, dr_top = self._root_zone(theta, Z_TOP_SWC_M)
+                if taw_top > 0.0:
+                    d_rel_stress = min(d_rel, dr_top / taw_top)
             if c.p_eto_adjust:
                 p_exp_up = adjust_p_to_eto(c.p_exp_upper, w.eto)
                 p_exp_lo = adjust_p_to_eto(c.p_exp_lower, w.eto)
@@ -761,14 +831,20 @@ class OpenAquaCropEngine:
             else:
                 p_exp_up, p_exp_lo = c.p_exp_upper, c.p_exp_lower
                 p_sto_up, p_sen_up = c.p_sto_upper, c.p_sen_upper
-            ks_exp = water_stress_coefficient(d_rel, p_exp_up, p_exp_lo, c.f_shape_exp)
-            ks_sto = water_stress_coefficient(d_rel, p_sto_up, 1.0, c.f_shape_sto)
-            ks_sen = water_stress_coefficient(d_rel, p_sen_up, 1.0, c.f_shape_sen)
+            ks_exp = water_stress_coefficient(d_rel_stress, p_exp_up, p_exp_lo, c.f_shape_exp)
+            ks_sto = water_stress_coefficient(d_rel_stress, p_sto_up, 1.0, c.f_shape_sto)
+            ks_sen = water_stress_coefficient(d_rel_stress, p_sen_up, 1.0, c.f_shape_sen)
             ks_cold = cold_stress_coefficient(dgdd, c.gdd_cold_upper)
 
             # 6. Green canopy cover ---------------------------------------------------------
             if emerged and crop_active and not canopy_dead:
-                if gdd < c.gdd_senescence and ks_sen >= 1.0:
+                if protected and cc > 1.25 * c.cc0:
+                    protected = False
+                stressed = ks_sen < 1.0 and not protected
+                if not stressed:
+                    sen_on = False
+                    sum_eto_stress = 0.0
+                if gdd < c.gdd_senescence and not stressed:
                     cgc_eff = c.cgc * ks_exp * ks_salt
                     if cgc_eff > 0.0 and cc < c.ccx:
                         half = 0.5 * c.ccx
@@ -783,18 +859,30 @@ class OpenAquaCropEngine:
                             cc = c.ccx - (c.ccx - cc) * math.exp(-cgc_eff * dgdd)
                         cc = min(cc, c.ccx)
                     ccx_act = max(ccx_act, cc)
+                elif gdd < c.gdd_senescence:
+                    # early (water-stress) senescence, Eqs. (17b)-(17c)
+                    if not sen_on:
+                        cc_top = cc
+                        sen_on = True
+                    cc_sen = early_senescence_cc(cc, cc_top, c.cdc * (1.0 - ks_sen ** 8), dgdd)
+                    if cc_sen <= c.cc0:
+                        sum_eto_stress += w.eto
+                        cc_sen = c.cc0 if sum_eto_stress <= c.eto_dormancy_mm else 0.0
+                    cc = min(cc, cc_sen)
                 else:
-                    if gdd >= c.gdd_senescence:
-                        cdc_eff = c.cdc * (2.0 - ks_sen)  # natural, stress-accelerated
-                    else:
-                        cdc_eff = c.cdc * (1.0 - ks_sen ** 8)  # early (drought) senescence
-                    ref = max(ccx_act, 1e-9)
-                    u = max(0.0, 1.0 - cc / ref)
-                    g = (1.0 + 20.0 * u) * math.exp(cdc_eff / ref * dgdd)
-                    cc = max(0.0, ref * (1.0 - 0.05 * (g - 1.0)))
-                    if cc < CC_DEAD:
-                        cc = 0.0
-                        canopy_dead = True
+                    # late-season senescence, Eq. (17a), plus water-stress decline
+                    if cc_late is None:
+                        cc_late = cc
+                    cc_new = min(cc, natural_senescence_cc(cc_late, c.cdc, c.ccx, gdd - c.gdd_senescence))
+                    if stressed:
+                        if not sen_on:
+                            cc_top = cc
+                            sen_on = True
+                        cc_new = min(cc_new, early_senescence_cc(cc, cc_top, c.cdc * (1.0 - ks_sen ** 8), dgdd))
+                    cc = cc_new
+                if cc < CC_DEAD:
+                    cc = 0.0
+                    canopy_dead = True
             if not crop_active:
                 cc = 0.0
             cc_star = micro_advection_cc(cc)
@@ -825,10 +913,14 @@ class OpenAquaCropEngine:
                 evap += take
 
             # 8. Crop transpiration with 40-30-20-10 root extraction ------------------------
+            kc_tr = kc_tr_adjusted(c.kc_tr_x, c.kc_decline_pct, ccx_act, gdd, gdd_full, c.gdd_maturity,
+                                   self.co2_ppm)
+            # transpiration falls with the withered fraction of the canopy, Eq. (19b)
+            f_sen_tr = cc / ccx_act if (0.001 < cc < ccx_act and ccx_act > 0.01) else 1.0
             tr_pot = 0.0
             transp = 0.0
             if emerged and crop_active and cc > 0.0:
-                tr_pot = w.eto * c.kc_tr_x * cc_star * ks_cold * ks_salt
+                tr_pot = w.eto * kc_tr * cc_star * f_sen_tr * ks_cold * ks_salt
                 tr_req = tr_pot * ks_sto
                 if tr_req > 0.0:
                     weights = self._root_weights(zr)
@@ -872,7 +964,7 @@ class OpenAquaCropEngine:
                     matured = True
                     maturity_day = w.day
 
-            prev_et_pot = (w.eto * c.kc_tr_x * cc_star + e_pot) if crop_active else 0.0
+            prev_et_pot = (w.eto * kc_tr * cc_star * f_sen_tr + e_pot) if crop_active else 0.0
 
             # 10. Mass balance -------------------------------------------------------------------
             s1 = self.storage(theta)
@@ -898,6 +990,7 @@ class OpenAquaCropEngine:
                 "evaporation": evap, "transpiration": transp, "transpiration_pot": tr_pot,
                 "gdd_day": dgdd, "gdd": gdd, "cc": cc, "cc_star": cc_star, "root_depth": zr,
                 "taw_rz": taw, "dr_rz": dr, "d_rel": d_rel, "rz_rel_wc": rz_rel_wc,
+                "d_rel_stress": d_rel_stress,
                 "ks_exp": ks_exp, "ks_sto": ks_sto, "ks_sen": ks_sen, "ks_cold": ks_cold,
                 "ks_salt": ks_salt, "ks_heat": ks_heat, "k_pol": k_pol,
                 "biomass_t_ha": biomass / 100.0, "hi": hi, "yield_t_ha": biomass * hi / 100.0,
@@ -1002,7 +1095,8 @@ __all__ = [
     "CropParams", "SoilParams", "ManagementOptions", "WeatherDay", "IRRIGATION_MODES",
     "CROP_PRESETS", "SOIL_PRESETS", "CLIMATE_PRESETS", "SEASON_DAYS",
     "Mulberry32", "generate_synthetic_weather", "extraterrestrial_radiation", "hargreaves_eto",
-    "growing_degree_days", "water_stress_coefficient", "adjust_p_to_eto", "cold_stress_coefficient",
+    "growing_degree_days", "water_stress_coefficient", "adjust_p_to_eto",
+    "natural_senescence_cc", "early_senescence_cc", "kc_tr_adjusted", "gdd_to_full_canopy", "cold_stress_coefficient",
     "salinity_stress_coefficient", "heat_pollination_coefficient", "co2_wp_factor",
     "micro_advection_cc", "drainage_tau", "curve_number_runoff",
     "SimulationResult", "OpenAquaCropEngine",
