@@ -1,0 +1,969 @@
+"""
+open_aquacrop.engine
+====================
+
+A dependency-free (Python 3.9+ standard library only) clean-room implementation
+of the daily crop-water productivity model described in FAO Irrigation and
+Drainage Paper No. 66 (Steduto et al., 2012), "AquaCrop".
+
+This module is an *independent* implementation written from the published
+equations. It is not affiliated with, endorsed by, or numerically verified
+against the official FAO AquaCrop software. Validation status: ALPHA.
+Daily soil-water mass-balance closure is verified by the unit tests; agreement
+with official FAO AquaCrop v7.x ``.OUT`` files has NOT yet been benchmarked.
+
+The mathematical specification of every equation implemented here is given in
+``docs/FORMULATION.md``. Equation numbers in comments refer to that document.
+
+Units
+-----
+* water depths and fluxes: mm (mm d-1 for daily fluxes)
+* volumetric water content theta: m3 m-3
+* depths of soil and roots: m
+* temperature: degC; thermal time: growing degree days (degC d)
+* biomass and yield: t ha-1 (dry matter); internally g m-2 (1 t ha-1 = 100 g m-2)
+* WP*: g m-2 (normalised for ETo and [CO2])
+
+Physical invariants (see AGENTS.md)
+-----------------------------------
+1. Daily closure: dS = P + I - RO - DP - E - Tr, |error| < 1e-6 mm.
+2. Bounds: 0.5 * theta_PWP <= theta_l <= theta_SAT for every compartment l.
+
+A JavaScript port of exactly the same physics lives in ``index.html`` between
+the ``BEGIN OAC ENGINE`` / ``END OAC ENGINE`` markers; ``tests/test_js_parity.py``
+checks that both implementations produce the same daily trajectories.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import asdict, dataclass
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+
+__version__ = "0.1.0"
+
+# ---------------------------------------------------------------------------
+# Global constants
+# ---------------------------------------------------------------------------
+
+#: Number of vertical soil compartments L (Section 3 of FORMULATION.md).
+N_COMPARTMENTS: int = 10
+#: Reference atmospheric CO2 concentration for WP* normalisation (Mauna Loa 2000), ppm.
+CO2_REF_PPM: float = 369.41
+#: Reduction of soil evaporation per unit of organic mulch cover (FAO-66), alpha_m.
+MULCH_ALPHA: float = 0.50
+#: Maximum soil evaporation coefficient for a fully wet, bare soil surface.
+KEX: float = 1.10
+#: Decline factor f_K of the Stage-2 falling-rate evaporation curve.
+EVAP_DECLINE_FK: float = 4.0
+#: Thickness of the evaporating surface soil layer, m.
+Z_EVAP_M: float = 0.15
+#: Thickness of the topsoil layer used for the antecedent-moisture CN adjustment, m.
+Z_CN_M: float = 0.30
+#: Fractions of root water uptake drawn from successive root-zone quarters (top -> bottom).
+ROOT_SINK_WEIGHTS: Tuple[float, float, float, float] = (0.40, 0.30, 0.20, 0.10)
+#: USDA-SCS initial abstraction ratio Ia = lambda * S.
+CN_LAMBDA: float = 0.20
+#: Shape factor of the cold transpiration stress curve.
+COLD_SHAPE: float = 3.0
+#: CO2 response coefficients (Vanuytrecht et al., 2012; Raes et al., 2009 Ref. Manual).
+CO2_B_STED: float = 0.000138
+CO2_B_FACE: float = 0.001165
+#: Canopy cover below which a senescing canopy is considered dead.
+CC_DEAD: float = 0.001
+#: Output schema identifier for food-system shock exchange.
+FSC_SCHEMA: str = "fsc-shock-v1"
+VALIDATION_STATUS: str = "alpha-unverified-against-FAO-AquaCrop-v7"
+
+
+# ---------------------------------------------------------------------------
+# Parameter containers
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CropParams:
+    """Conservative and cultivar-specific crop parameters (thermal time in GDD)."""
+
+    name: str
+    region: str
+    photosynthesis: str  # "C3" or "C4"
+    t_base: float  # base temperature, degC
+    t_upper: float  # upper temperature cut-off, degC
+    gdd_emergence: float  # sowing -> emergence (canopy initiation)
+    gdd_max_root: float  # sowing -> maximum rooting depth
+    gdd_flowering: float  # sowing -> start of flowering / yield formation
+    gdd_flowering_duration: float  # length of flowering window
+    gdd_senescence: float  # sowing -> start of canopy senescence
+    gdd_maturity: float  # sowing -> physiological maturity
+    z_root_min: float  # effective rooting depth at sowing, m
+    z_root_max: float  # maximum effective rooting depth, m
+    cc0: float  # initial canopy cover at emergence (fraction)
+    ccx: float  # maximum canopy cover (fraction)
+    cgc: float  # canopy growth coefficient, GDD-1
+    cdc: float  # canopy decline coefficient, GDD-1
+    kc_tr_x: float  # crop transpiration coefficient at full canopy
+    wp_star: float  # normalised biomass water productivity, g m-2
+    hi0: float  # reference harvest index (fraction)
+    wp_yield_factor: float  # WP* multiplier during yield formation (f_yield)
+    co2_sink_strength: float  # f_sink in the CO2 response, 0..1
+    p_exp_upper: float  # canopy expansion stress thresholds (fraction of TAW)
+    p_exp_lower: float
+    f_shape_exp: float
+    p_sto_upper: float  # stomatal closure (lower threshold = 1)
+    f_shape_sto: float
+    p_sen_upper: float  # early senescence (lower threshold = 1)
+    f_shape_sen: float
+    gdd_cold_upper: float  # daily GDD above which no cold transpiration stress
+    t_heat_crit: float  # Tmax above which pollination begins to fail, degC
+    t_heat_lethal: float  # Tmax at which pollination fails completely, degC
+    ece_lower: float  # soil salinity ECe threshold (dS m-1), no stress below
+    ece_upper: float  # ECe at which stress is complete
+
+
+@dataclass(frozen=True)
+class SoilParams:
+    """Hydraulic properties of a uniform soil profile."""
+
+    name: str
+    theta_sat: float
+    theta_fc: float
+    theta_pwp: float
+    ksat_mm_day: float
+    curve_number: float  # CN for average antecedent moisture (AMC II)
+    rew_mm: float  # readily evaporable water (Stage 1 limit), mm
+    z_max_m: float = 2.0  # total profile depth, m
+
+
+@dataclass(frozen=True)
+class ManagementOptions:
+    """Field management.
+
+    irrigation:
+        ``"rainfed"``          no irrigation;
+        ``"net_requirement"``  refill the root zone to field capacity whenever the
+                               relative depletion exceeds ``net_irrigation_threshold``;
+        ``"deficit_50"``       each day replace 50 % of the previous day's potential
+                               crop evapotranspiration (never more than the
+                               current root-zone depletion).
+    mulch_cover:        fraction of soil surface covered by organic mulch, f_m.
+    wetted_fraction:    fraction of the surface wetted by irrigation, f_w.
+    fertility_stress:   0 (none) .. 1 (complete); f_fert = 1 - fertility_stress.
+    ece_dsm:            root-zone soil salinity ECe, dS m-1.
+    """
+
+    irrigation: str = "rainfed"
+    net_irrigation_threshold: float = 0.10
+    mulch_cover: float = 0.0
+    wetted_fraction: float = 1.0
+    fertility_stress: float = 0.0
+    ece_dsm: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.irrigation not in IRRIGATION_MODES:
+            raise ValueError(f"irrigation must be one of {IRRIGATION_MODES}, got {self.irrigation!r}")
+        for name in ("net_irrigation_threshold", "mulch_cover", "wetted_fraction", "fertility_stress"):
+            value = getattr(self, name)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} must lie in [0, 1], got {value}")
+        if self.ece_dsm < 0.0:
+            raise ValueError("ece_dsm must be non-negative")
+
+
+IRRIGATION_MODES: Tuple[str, ...] = ("rainfed", "net_requirement", "deficit_50")
+
+
+@dataclass(frozen=True)
+class WeatherDay:
+    """One day of forcing. ``eto`` is FAO-56 reference evapotranspiration (mm d-1)."""
+
+    day: int
+    doy: int
+    tmin: float
+    tmax: float
+    precip: float
+    eto: float
+
+
+# ---------------------------------------------------------------------------
+# Presets (illustrative, derived from published AquaCrop default ranges;
+# they are NOT calibrated cultivar files)
+# ---------------------------------------------------------------------------
+
+CROP_PRESETS: Dict[str, CropParams] = {
+    "maize": CropParams(
+        name="maize", region="Temperate summer maize (US Corn Belt type)", photosynthesis="C4",
+        t_base=8.0, t_upper=30.0,
+        gdd_emergence=80.0, gdd_max_root=1400.0, gdd_flowering=880.0, gdd_flowering_duration=180.0,
+        gdd_senescence=1400.0, gdd_maturity=1700.0,
+        z_root_min=0.30, z_root_max=1.70,
+        cc0=0.0049, ccx=0.96, cgc=0.0125, cdc=0.0090,
+        kc_tr_x=1.05, wp_star=33.7, hi0=0.48, wp_yield_factor=1.0, co2_sink_strength=0.0,
+        p_exp_upper=0.14, p_exp_lower=0.72, f_shape_exp=2.9,
+        p_sto_upper=0.69, f_shape_sto=6.0,
+        p_sen_upper=0.69, f_shape_sen=2.7,
+        gdd_cold_upper=12.0, t_heat_crit=40.0, t_heat_lethal=45.0,
+        ece_lower=2.0, ece_upper=10.0,
+    ),
+    "wheat": CropParams(
+        name="wheat", region="Mediterranean winter wheat (Tunis type)", photosynthesis="C3",
+        t_base=0.0, t_upper=26.0,
+        gdd_emergence=150.0, gdd_max_root=1000.0, gdd_flowering=1250.0, gdd_flowering_duration=200.0,
+        gdd_senescence=1700.0, gdd_maturity=2400.0,
+        z_root_min=0.30, z_root_max=1.50,
+        cc0=0.0675, ccx=0.96, cgc=0.0050, cdc=0.0040,
+        kc_tr_x=1.10, wp_star=15.0, hi0=0.48, wp_yield_factor=1.0, co2_sink_strength=0.5,
+        p_exp_upper=0.20, p_exp_lower=0.65, f_shape_exp=5.0,
+        p_sto_upper=0.65, f_shape_sto=2.5,
+        p_sen_upper=0.70, f_shape_sen=2.5,
+        gdd_cold_upper=14.0, t_heat_crit=35.0, t_heat_lethal=40.0,
+        ece_lower=6.0, ece_upper=20.0,
+    ),
+    "rice": CropParams(
+        name="rice", region="South Asian kharif rice (aerobic, non-ponded approximation)", photosynthesis="C3",
+        t_base=8.0, t_upper=30.0,
+        gdd_emergence=50.0, gdd_max_root=900.0, gdd_flowering=1150.0, gdd_flowering_duration=350.0,
+        gdd_senescence=1500.0, gdd_maturity=1900.0,
+        z_root_min=0.30, z_root_max=0.50,
+        cc0=0.0600, ccx=0.95, cgc=0.0090, cdc=0.0070,
+        kc_tr_x=1.10, wp_star=19.0, hi0=0.43, wp_yield_factor=1.0, co2_sink_strength=0.5,
+        p_exp_upper=0.00, p_exp_lower=0.40, f_shape_exp=3.0,
+        p_sto_upper=0.50, f_shape_sto=3.0,
+        p_sen_upper=0.55, f_shape_sen=3.0,
+        gdd_cold_upper=10.0, t_heat_crit=35.0, t_heat_lethal=40.0,
+        ece_lower=3.0, ece_upper=11.5,
+    ),
+    "sorghum": CropParams(
+        name="sorghum", region="Semi-arid tropical sorghum (Sahel / Deccan type)", photosynthesis="C4",
+        t_base=8.0, t_upper=30.0,
+        gdd_emergence=60.0, gdd_max_root=1100.0, gdd_flowering=1050.0, gdd_flowering_duration=200.0,
+        gdd_senescence=1300.0, gdd_maturity=1600.0,
+        z_root_min=0.30, z_root_max=1.80,
+        cc0=0.0200, ccx=0.80, cgc=0.0120, cdc=0.0080,
+        kc_tr_x=1.00, wp_star=33.7, hi0=0.45, wp_yield_factor=1.0, co2_sink_strength=0.0,
+        p_exp_upper=0.15, p_exp_lower=0.65, f_shape_exp=3.0,
+        p_sto_upper=0.75, f_shape_sto=3.0,
+        p_sen_upper=0.75, f_shape_sen=3.0,
+        gdd_cold_upper=12.0, t_heat_crit=40.0, t_heat_lethal=45.0,
+        ece_lower=6.8, ece_upper=20.0,
+    ),
+}
+
+SOIL_PRESETS: Dict[str, SoilParams] = {
+    "silt_loam": SoilParams(name="silt_loam", theta_sat=0.46, theta_fc=0.31, theta_pwp=0.13,
+                            ksat_mm_day=575.0, curve_number=61.0, rew_mm=10.0),
+    "sandy_loam": SoilParams(name="sandy_loam", theta_sat=0.41, theta_fc=0.22, theta_pwp=0.10,
+                             ksat_mm_day=1200.0, curve_number=46.0, rew_mm=8.0),
+    "clay_loam": SoilParams(name="clay_loam", theta_sat=0.50, theta_fc=0.39, theta_pwp=0.23,
+                            ksat_mm_day=125.0, curve_number=72.0, rew_mm=11.0),
+}
+
+#: Climatologies for ``generate_synthetic_weather`` matched to the crop presets.
+#: t_mean/t_amp: annual mean and half-amplitude of daily mean temperature (degC);
+#: dtr: mean diurnal temperature range; rain_prob: daily wet-day probability;
+#: rain_mean_mm: mean wet-day depth (exponential distribution).
+CLIMATE_PRESETS: Dict[str, Dict[str, float]] = {
+    "maize": {"latitude": 42.0, "start_doy": 121, "t_mean": 11.5, "t_amp": 14.0, "dtr": 11.0,
+              "rain_prob": 0.30, "rain_mean_mm": 10.0},
+    "wheat": {"latitude": 36.8, "start_doy": 320, "t_mean": 18.5, "t_amp": 7.5, "dtr": 9.0,
+              "rain_prob": 0.22, "rain_mean_mm": 8.0},
+    "rice": {"latitude": 17.4, "start_doy": 170, "t_mean": 26.5, "t_amp": 4.0, "dtr": 8.0,
+             "rain_prob": 0.50, "rain_mean_mm": 12.0},
+    "sorghum": {"latitude": 13.5, "start_doy": 170, "t_mean": 29.0, "t_amp": 4.0, "dtr": 11.0,
+                "rain_prob": 0.30, "rain_mean_mm": 12.0},
+}
+
+#: Default season length (days) for the preset climates.
+SEASON_DAYS: Dict[str, int] = {"maize": 150, "wheat": 200, "rice": 120, "sorghum": 110}
+
+
+# ---------------------------------------------------------------------------
+# Deterministic, cross-language pseudo-random numbers (mulberry32)
+# ---------------------------------------------------------------------------
+
+
+class Mulberry32:
+    """32-bit mulberry32 generator.
+
+    Implemented bit-for-bit like the JavaScript version in ``index.html`` so that
+    the same ``seed`` produces the same synthetic weather in Python and in the
+    browser. (Python's ``random`` Mersenne Twister is not reproducible in JS.)
+    """
+
+    _MASK = 0xFFFFFFFF
+
+    def __init__(self, seed: int) -> None:
+        self.state = int(seed) & self._MASK
+
+    @staticmethod
+    def _imul(a: int, b: int) -> int:
+        return (a * b) & 0xFFFFFFFF
+
+    def random(self) -> float:
+        self.state = (self.state + 0x6D2B79F5) & self._MASK
+        t = self.state
+        t = self._imul(t ^ (t >> 15), 1 | t)
+        t = ((t + self._imul(t ^ (t >> 7), 61 | t)) & self._MASK) ^ t
+        return ((t ^ (t >> 14)) & self._MASK) / 4294967296.0
+
+    def normal(self) -> float:
+        """Standard normal deviate (Box-Muller, cosine branch; consumes 2 uniforms)."""
+        u1 = 1.0 - self.random()
+        u2 = self.random()
+        return math.sqrt(-2.0 * math.log(u1)) * math.cos(2.0 * math.pi * u2)
+
+
+# ---------------------------------------------------------------------------
+# Weather
+# ---------------------------------------------------------------------------
+
+
+def extraterrestrial_radiation(latitude_deg: float, doy: int) -> float:
+    """Extraterrestrial radiation Ra (MJ m-2 d-1), FAO-56 Eqs. 21-25."""
+    phi = math.radians(latitude_deg)
+    dr = 1.0 + 0.033 * math.cos(2.0 * math.pi * doy / 365.0)
+    delta = 0.409 * math.sin(2.0 * math.pi * doy / 365.0 - 1.39)
+    x = -math.tan(phi) * math.tan(delta)
+    ws = math.acos(min(1.0, max(-1.0, x)))
+    ra = (24.0 * 60.0 / math.pi) * 0.0820 * dr * (
+        ws * math.sin(phi) * math.sin(delta) + math.cos(phi) * math.cos(delta) * math.sin(ws)
+    )
+    return max(0.0, ra)
+
+
+def hargreaves_eto(tmin: float, tmax: float, ra_mj: float) -> float:
+    """Hargreaves-Samani reference ET (mm d-1), FAO-56 Eq. 52."""
+    tmean = 0.5 * (tmin + tmax)
+    return max(0.0, 0.0023 * 0.408 * ra_mj * (tmean + 17.8) * math.sqrt(max(0.0, tmax - tmin)))
+
+
+def generate_synthetic_weather(
+    n_days: Optional[int] = None,
+    seed: int = 42,
+    climate: Union[str, Mapping[str, float]] = "maize",
+    rain_anomaly: float = 0.0,
+    temp_anomaly: float = 0.0,
+    drought_window: Optional[Tuple[int, int]] = None,
+    drought_heat_anomaly: float = 0.0,
+) -> List[WeatherDay]:
+    """Stochastic daily weather from a simple climatology.
+
+    Parameters
+    ----------
+    n_days:          season length (defaults to ``SEASON_DAYS[climate]`` or 160).
+    seed:            mulberry32 seed; identical seeds give identical noise in every
+                     scenario, so a baseline and an anomaly run differ *only* by the
+                     imposed anomalies.
+    climate:         a key of ``CLIMATE_PRESETS`` or a mapping with the same keys.
+    rain_anomaly:    fractional change of every rain event (-0.3 = 30 % drier).
+    temp_anomaly:    additive shift of Tmin and Tmax, degC.
+    drought_window:  (first_day, last_day) inclusive, 0-based day indices with no rain.
+    drought_heat_anomaly: extra degC added to Tmin/Tmax inside the drought window
+                     (compound hot-dry event).
+
+    ETo is computed with Hargreaves-Samani from Tmin/Tmax and extraterrestrial
+    radiation, so temperature anomalies also raise evaporative demand.
+    """
+    if isinstance(climate, str):
+        if climate not in CLIMATE_PRESETS:
+            raise KeyError(f"unknown climate preset {climate!r}")
+        clim = dict(CLIMATE_PRESETS[climate])
+        default_days = SEASON_DAYS.get(climate, 160)
+    else:
+        clim = dict(climate)
+        default_days = 160
+    n = int(n_days) if n_days is not None else default_days
+    rng = Mulberry32(seed)
+    hemisphere = 1.0 if clim["latitude"] >= 0.0 else -1.0
+    out: List[WeatherDay] = []
+    for i in range(n):
+        doy = (int(clim["start_doy"]) + i - 1) % 365 + 1
+        # Always draw the same 6 uniforms per day so scenarios stay aligned.
+        u_wet = rng.random()
+        u_amt = rng.random()
+        z_t = rng.normal()
+        z_r = rng.normal()
+        seasonal = math.sin(2.0 * math.pi * (doy - 105) / 365.0)
+        tmean = clim["t_mean"] + hemisphere * clim["t_amp"] * seasonal + 1.5 * z_t + temp_anomaly
+        dtr = max(2.0, clim["dtr"] + 1.0 * z_r)
+        tmax = tmean + 0.5 * dtr
+        tmin = tmean - 0.5 * dtr
+        precip = 0.0
+        if u_wet < clim["rain_prob"]:
+            precip = -clim["rain_mean_mm"] * math.log(1.0 - u_amt)
+        precip = max(0.0, precip * (1.0 + rain_anomaly))
+        if drought_window is not None and drought_window[0] <= i <= drought_window[1]:
+            precip = 0.0
+            tmax += drought_heat_anomaly
+            tmin += drought_heat_anomaly
+        ra = extraterrestrial_radiation(clim["latitude"], doy)
+        eto = hargreaves_eto(tmin, tmax, ra)
+        out.append(WeatherDay(day=i, doy=doy, tmin=tmin, tmax=tmax, precip=precip, eto=eto))
+    return out
+
+
+def _as_weather(weather: Iterable[Union[WeatherDay, Mapping[str, Any]]]) -> List[WeatherDay]:
+    days: List[WeatherDay] = []
+    for i, w in enumerate(weather):
+        if isinstance(w, WeatherDay):
+            days.append(w)
+        else:
+            days.append(WeatherDay(
+                day=int(w.get("day", i)), doy=int(w.get("doy", (i % 365) + 1)),
+                tmin=float(w["tmin"]), tmax=float(w["tmax"]),
+                precip=float(w.get("precip", 0.0)), eto=float(w["eto"]),
+            ))
+    return days
+
+
+# ---------------------------------------------------------------------------
+# Elementary process equations (pure functions)
+# ---------------------------------------------------------------------------
+
+
+def _clamp(x: float, lo: float, hi: float) -> float:
+    return lo if x < lo else hi if x > hi else x
+
+
+def growing_degree_days(tmin: float, tmax: float, t_base: float, t_upper: float) -> float:
+    """Daily thermal time, FAO-66 Method 3 (McMaster & Wilhelm, 1997). Eq. (2)."""
+    tx = _clamp(tmax, t_base, t_upper)
+    tn = _clamp(tmin, t_base, t_upper)
+    return max(0.0, 0.5 * (tx + tn) - t_base)
+
+
+def water_stress_coefficient(d_rel: float, p_upper: float, p_lower: float, f_shape: float) -> float:
+    """Non-linear stress coefficient Ks (Hsiao et al., 2009, Eq. 6). Eq. (12)."""
+    if d_rel <= p_upper:
+        return 1.0
+    if d_rel >= p_lower:
+        return 0.0
+    s_rel = (d_rel - p_upper) / (p_lower - p_upper)
+    if abs(f_shape) < 1e-9:
+        return 1.0 - s_rel
+    return _clamp(1.0 - (math.exp(s_rel * f_shape) - 1.0) / (math.exp(f_shape) - 1.0), 0.0, 1.0)
+
+
+def cold_stress_coefficient(gdd_day: float, gdd_cold_upper: float) -> float:
+    """Cold transpiration stress Ks,cold from daily thermal time. Eq. (13)."""
+    if gdd_cold_upper <= 0.0:
+        return 1.0
+    return water_stress_coefficient(1.0 - gdd_day / gdd_cold_upper, 0.0, 1.0, COLD_SHAPE)
+
+
+def salinity_stress_coefficient(ece: float, ece_lower: float, ece_upper: float) -> float:
+    """Osmotic salinity stress Ks,salt, linear between ECe thresholds. Eq. (14)."""
+    if ece <= ece_lower:
+        return 1.0
+    if ece >= ece_upper:
+        return 0.0
+    return 1.0 - (ece - ece_lower) / (ece_upper - ece_lower)
+
+
+def heat_pollination_coefficient(tmax: float, t_crit: float, t_lethal: float) -> float:
+    """Daily pollination success under heat, Ks,pol. Eq. (26)."""
+    if tmax <= t_crit:
+        return 1.0
+    if tmax >= t_lethal:
+        return 0.0
+    return 1.0 - (tmax - t_crit) / (t_lethal - t_crit)
+
+
+def co2_wp_factor(co2_ppm: float, sink_strength: float) -> float:
+    """CO2 adjustment of WP* relative to 369.41 ppm (Vanuytrecht et al., 2012). Eq. (24)."""
+    w = _clamp(1.0 - (550.0 - co2_ppm) / (550.0 - CO2_REF_PPM), 0.0, 1.0)
+    b = (1.0 - w) * CO2_B_STED + w * (sink_strength * CO2_B_STED + (1.0 - sink_strength) * CO2_B_FACE)
+    return (co2_ppm / CO2_REF_PPM) / (1.0 + (co2_ppm - CO2_REF_PPM) * b)
+
+
+def micro_advection_cc(cc: float) -> float:
+    """CC* = 1.72 CC - CC^2 + 0.30 CC^3 (Raes et al., 2009, Eq. 3.31). Eq. (18)."""
+    return _clamp(1.72 * cc - cc * cc + 0.30 * cc ** 3, 0.0, 1.0)
+
+
+def drainage_tau(ksat_mm_day: float) -> float:
+    """Drainage characteristic tau = 0.0866 Ksat^0.35 (Raes et al., 2009, Eq. 3.15)."""
+    return _clamp(0.0866 * ksat_mm_day ** 0.35, 0.0, 1.0)
+
+
+def curve_number_runoff(precip: float, cn_ii: float, w_rel_top: float) -> float:
+    """USDA-SCS runoff with antecedent-moisture-adjusted CN. Eqs. (6)-(8)."""
+    if precip <= 0.0:
+        return 0.0
+    cn_i = cn_ii / (2.281 - 0.01281 * cn_ii)
+    cn_iii = cn_ii / (0.427 + 0.00573 * cn_ii)
+    w = _clamp(w_rel_top, 0.0, 1.0)
+    if w <= 0.5:
+        cn = cn_i + (cn_ii - cn_i) * (w / 0.5)
+    else:
+        cn = cn_ii + (cn_iii - cn_ii) * ((w - 0.5) / 0.5)
+    cn = _clamp(cn, 1.0, 100.0)
+    s = 25400.0 / cn - 254.0
+    ia = CN_LAMBDA * s
+    if precip <= ia:
+        return 0.0
+    return (precip - ia) ** 2 / (precip - ia + s)
+
+
+# ---------------------------------------------------------------------------
+# Results
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class SimulationResult:
+    """Daily trajectories (list of dicts) and a season summary (dict)."""
+
+    daily: List[Dict[str, Any]]
+    summary: Dict[str, Any]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"daily": self.daily, "summary": self.summary}
+
+    def to_json(self, **kwargs: Any) -> str:
+        return json.dumps(self.to_dict(), **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# Engine
+# ---------------------------------------------------------------------------
+
+
+class OpenAquaCropEngine:
+    """Daily AquaCrop-type crop-water productivity engine.
+
+    Parameters
+    ----------
+    crop:            preset name or ``CropParams``.
+    soil:            preset name or ``SoilParams``.
+    management:      ``ManagementOptions`` (default rainfed, no mulch, no stress).
+    co2_ppm:         atmospheric [CO2], ppm.
+    initial_rel_wc:  initial water content of every compartment as a fraction of
+                     the PWP->FC range (1.0 = field capacity, 0.0 = wilting point).
+    n_compartments:  number of soil compartments L (default 10).
+    """
+
+    def __init__(
+        self,
+        crop: Union[str, CropParams] = "maize",
+        soil: Union[str, SoilParams] = "silt_loam",
+        management: Optional[ManagementOptions] = None,
+        co2_ppm: float = CO2_REF_PPM,
+        initial_rel_wc: float = 1.0,
+        n_compartments: int = N_COMPARTMENTS,
+    ) -> None:
+        self.crop: CropParams = CROP_PRESETS[crop] if isinstance(crop, str) else crop
+        self.soil: SoilParams = SOIL_PRESETS[soil] if isinstance(soil, str) else soil
+        self.management: ManagementOptions = management or ManagementOptions()
+        self.co2_ppm = float(co2_ppm)
+        if not 0.0 <= initial_rel_wc <= 1.0:
+            raise ValueError("initial_rel_wc must lie in [0, 1]")
+        self.initial_rel_wc = float(initial_rel_wc)
+        if n_compartments < 1:
+            raise ValueError("n_compartments must be >= 1")
+        self.n = int(n_compartments)
+        self.dz = self.soil.z_max_m / self.n  # compartment thickness, m
+        self.z_root_max = min(self.crop.z_root_max, self.soil.z_max_m)
+        self.tau = drainage_tau(self.soil.ksat_mm_day)
+
+    # -- geometry helpers ----------------------------------------------------
+
+    def _overlap(self, l: int, z_top: float, z_bot: float) -> float:
+        """Length (m) of compartment l that lies inside [z_top, z_bot]."""
+        a = l * self.dz
+        b = (l + 1) * self.dz
+        return max(0.0, min(b, z_bot) - max(a, z_top))
+
+    def root_depth(self, gdd: float) -> float:
+        """Linear root deepening between emergence and max-root GDD. Eq. (3)."""
+        c = self.crop
+        z0 = min(c.z_root_min, self.z_root_max)
+        if gdd <= c.gdd_emergence:
+            return z0
+        frac = _clamp((gdd - c.gdd_emergence) / max(1e-9, c.gdd_max_root - c.gdd_emergence), 0.0, 1.0)
+        return z0 + (self.z_root_max - z0) * frac
+
+    def _root_zone(self, theta: Sequence[float], zr: float) -> Tuple[float, float]:
+        """Total available water TAW and depletion Dr (mm) in the root zone. Eqs. (10)-(11)."""
+        s = self.soil
+        taw = 0.0
+        dr = 0.0
+        for l in range(self.n):
+            f = self._overlap(l, 0.0, zr) * 1000.0
+            if f <= 0.0:
+                continue
+            taw += (s.theta_fc - s.theta_pwp) * f
+            dr += (s.theta_fc - theta[l]) * f
+        return taw, max(0.0, dr)
+
+    def _root_weights(self, zr: float) -> List[float]:
+        """40-30-20-10 uptake weights distributed over compartments. Eq. (20)."""
+        q = zr / 4.0
+        w = [0.0] * self.n
+        for l in range(self.n):
+            acc = 0.0
+            for k in range(4):
+                acc += self._overlap(l, k * q, (k + 1) * q) * ROOT_SINK_WEIGHTS[k] / q
+            w[l] = acc
+        return w
+
+    def storage(self, theta: Sequence[float]) -> float:
+        """Total profile water storage, mm."""
+        return sum(theta) * self.dz * 1000.0
+
+    # -- main loop -------------------------------------------------------------
+
+    def simulate(self, weather: Iterable[Union[WeatherDay, Mapping[str, Any]]],
+                 record_theta: bool = False) -> SimulationResult:
+        """Run the daily model over ``weather`` (day 0 = sowing)."""
+        days = _as_weather(weather)
+        c, s, m = self.crop, self.soil, self.management
+        n, dz = self.n, self.dz
+        vol = dz * 1000.0  # mm of water per unit theta in one compartment
+        theta = [s.theta_pwp + self.initial_rel_wc * (s.theta_fc - s.theta_pwp)] * n
+        theta = list(theta)
+        theta_min = 0.5 * s.theta_pwp
+        f_co2 = co2_wp_factor(self.co2_ppm, c.co2_sink_strength)
+        f_fert = 1.0 - m.fertility_stress
+        ks_salt = salinity_stress_coefficient(m.ece_dsm, c.ece_lower, c.ece_upper)
+        mulch_factor = 1.0 - MULCH_ALPHA * m.mulch_cover
+        n_evap = max(1, sum(1 for l in range(n) if l * dz < Z_EVAP_M))
+        cn_weights = [self._overlap(l, 0.0, Z_CN_M) for l in range(n)]
+        cn_depth = sum(cn_weights)
+
+        gdd = 0.0
+        cc = 0.0
+        ccx_act = 0.0
+        biomass = 0.0  # g m-2
+        k_pol = 1.0
+        hi = 0.0
+        emerged = False
+        matured = False
+        canopy_dead = False
+        maturity_day: Optional[int] = None
+        w_surf = 0.0  # Stage-1 readily evaporable water store, mm
+        last_wet_by_irrigation = False
+        prev_et_pot = 0.0
+        fl_start = c.gdd_flowering
+        fl_end = c.gdd_flowering + c.gdd_flowering_duration
+
+        tot = {"precip": 0.0, "irrigation": 0.0, "runoff": 0.0, "deep_percolation": 0.0,
+               "evaporation": 0.0, "transpiration": 0.0, "transpiration_pot": 0.0, "eto": 0.0}
+        max_err = 0.0
+        theta_lo_seen = min(theta)
+        theta_hi_seen = max(theta)
+        heat_days = 0
+        stress_sto_sum = 0.0
+        active_days = 0
+        daily: List[Dict[str, Any]] = []
+
+        for w in days:
+            s0 = self.storage(theta)
+            crop_active = not matured
+
+            # 1. Thermal time ------------------------------------------------------
+            dgdd = growing_degree_days(w.tmin, w.tmax, c.t_base, c.t_upper)
+            gdd_prev = gdd
+            if crop_active:
+                gdd += dgdd
+                if not emerged and gdd >= c.gdd_emergence:
+                    emerged = True
+                    cc = c.cc0
+                    ccx_act = c.cc0
+            zr = self.root_depth(gdd)
+
+            # 2. Irrigation decision (start-of-day state) -----------------------------
+            irr = 0.0
+            if crop_active and m.irrigation != "rainfed":
+                taw0, dr0 = self._root_zone(theta, zr)
+                if m.irrigation == "net_requirement":
+                    if taw0 > 0.0 and dr0 > m.net_irrigation_threshold * taw0:
+                        irr = dr0
+                elif m.irrigation == "deficit_50":
+                    irr = min(0.5 * prev_et_pot, dr0)
+
+            # 3. Runoff (rain only) and infiltration -------------------------------------
+            w_top = 0.0
+            if cn_depth > 0.0:
+                for l in range(n):
+                    if cn_weights[l] > 0.0:
+                        w_top += cn_weights[l] * (theta[l] - s.theta_pwp) / (s.theta_fc - s.theta_pwp)
+                w_top /= cn_depth
+            runoff = curve_number_runoff(w.precip, s.curve_number, w_top)
+            infl = w.precip - runoff + irr
+            if infl > s.ksat_mm_day:  # infiltration-excess runoff
+                runoff += infl - s.ksat_mm_day
+                infl = s.ksat_mm_day
+
+            # 4. Infiltration + exponential gravity drainage cascade -----------------------
+            theta[0] += infl / vol
+            flux = 0.0  # mm passed downward into compartment l
+            for l in range(n):
+                theta[l] += flux / vol
+                th = theta[l]
+                if th > s.theta_fc:
+                    if th >= s.theta_sat:
+                        d_theta = self.tau * (s.theta_sat - s.theta_fc)
+                    else:
+                        d_theta = (self.tau * (s.theta_sat - s.theta_fc)
+                                   * (math.exp(th - s.theta_fc) - 1.0)
+                                   / (math.exp(s.theta_sat - s.theta_fc) - 1.0))
+                    d_theta = max(d_theta, th - s.theta_sat)  # never exceed saturation
+                    d_theta = min(d_theta, th - s.theta_fc)  # never drain below FC
+                    new_th = s.theta_sat if th - d_theta > s.theta_sat else th - d_theta
+                    flux = (th - new_th) * vol
+                    theta[l] = new_th
+                else:
+                    flux = 0.0
+            deep_perc = flux
+
+            # 5. Water stress coefficients (post-infiltration root zone) --------------------
+            taw, dr = self._root_zone(theta, zr)
+            d_rel = dr / taw if taw > 0.0 else 0.0
+            ks_exp = water_stress_coefficient(d_rel, c.p_exp_upper, c.p_exp_lower, c.f_shape_exp)
+            ks_sto = water_stress_coefficient(d_rel, c.p_sto_upper, 1.0, c.f_shape_sto)
+            ks_sen = water_stress_coefficient(d_rel, c.p_sen_upper, 1.0, c.f_shape_sen)
+            ks_cold = cold_stress_coefficient(dgdd, c.gdd_cold_upper)
+
+            # 6. Green canopy cover ---------------------------------------------------------
+            if emerged and crop_active and not canopy_dead:
+                if gdd < c.gdd_senescence and ks_sen >= 1.0:
+                    cgc_eff = c.cgc * ks_exp * ks_salt
+                    if cgc_eff > 0.0 and cc < c.ccx:
+                        half = 0.5 * c.ccx
+                        if cc <= half:
+                            grown = cc * math.exp(cgc_eff * dgdd)
+                            if grown > half:
+                                t_cross = math.log(half / cc) / cgc_eff
+                                cc = c.ccx - half * math.exp(-cgc_eff * (dgdd - t_cross))
+                            else:
+                                cc = grown
+                        else:
+                            cc = c.ccx - (c.ccx - cc) * math.exp(-cgc_eff * dgdd)
+                        cc = min(cc, c.ccx)
+                    ccx_act = max(ccx_act, cc)
+                else:
+                    if gdd >= c.gdd_senescence:
+                        cdc_eff = c.cdc * (2.0 - ks_sen)  # natural, stress-accelerated
+                    else:
+                        cdc_eff = c.cdc * (1.0 - ks_sen ** 8)  # early (drought) senescence
+                    ref = max(ccx_act, 1e-9)
+                    u = max(0.0, 1.0 - cc / ref)
+                    g = (1.0 + 20.0 * u) * math.exp(cdc_eff / ref * dgdd)
+                    cc = max(0.0, ref * (1.0 - 0.05 * (g - 1.0)))
+                    if cc < CC_DEAD:
+                        cc = 0.0
+                        canopy_dead = True
+            if not crop_active:
+                cc = 0.0
+            cc_star = micro_advection_cc(cc)
+
+            # 7. Soil evaporation (Stage 1 / Stage 2) ---------------------------------------
+            if w.precip > 0.0:
+                last_wet_by_irrigation = False
+            elif irr > 0.0:
+                last_wet_by_irrigation = True
+            if infl > 0.0:
+                w_surf = min(s.rew_mm, w_surf + infl)
+            e_pot = KEX * (1.0 - cc_star) * w.eto * mulch_factor
+            if last_wet_by_irrigation:
+                e_pot *= m.wetted_fraction
+            e1 = min(e_pot, w_surf)
+            w_surf -= e1
+            th_e = sum(theta[:n_evap]) / n_evap
+            w_rel = _clamp((th_e - theta_min) / (s.theta_fc - theta_min), 0.0, 1.0)
+            kr = (math.exp(EVAP_DECLINE_FK * w_rel) - 1.0) / (math.exp(EVAP_DECLINE_FK) - 1.0)
+            e_req = e1 + kr * (e_pot - e1)
+            evap = 0.0
+            for l in range(n_evap):
+                if e_req - evap <= 0.0:
+                    break
+                avail = max(0.0, (theta[l] - theta_min) * vol)
+                take = min(avail, e_req - evap)
+                theta[l] -= take / vol
+                evap += take
+
+            # 8. Crop transpiration with 40-30-20-10 root extraction ------------------------
+            tr_pot = 0.0
+            transp = 0.0
+            if emerged and crop_active and cc > 0.0:
+                tr_pot = w.eto * c.kc_tr_x * cc_star * ks_cold * ks_salt
+                tr_req = tr_pot * ks_sto
+                if tr_req > 0.0:
+                    weights = self._root_weights(zr)
+                    takes = [0.0] * n
+                    for l in range(n):
+                        if weights[l] > 0.0:
+                            avail = max(0.0, (theta[l] - s.theta_pwp) * vol)
+                            takes[l] = min(avail, tr_req * weights[l])
+                    shortfall = tr_req - sum(takes)
+                    for l in range(n):
+                        if shortfall <= 1e-12:
+                            break
+                        if weights[l] > 0.0:
+                            avail = max(0.0, (theta[l] - s.theta_pwp) * vol) - takes[l]
+                            extra = min(max(0.0, avail), shortfall)
+                            takes[l] += extra
+                            shortfall -= extra
+                    for l in range(n):
+                        if takes[l] > 0.0:
+                            theta[l] -= takes[l] / vol
+                            transp += takes[l]
+
+            # 9. Biomass, pollination and harvest index -------------------------------------
+            ks_heat = 1.0
+            if emerged and crop_active:
+                in_yield_phase = gdd > fl_start
+                f_yield = c.wp_yield_factor if in_yield_phase else 1.0
+                if transp > 0.0 and w.eto > 0.0:
+                    biomass += c.wp_star * f_co2 * (transp / w.eto) * f_fert * f_yield
+                overlap = max(0.0, min(gdd, fl_end) - max(gdd_prev, fl_start))
+                if overlap > 0.0:
+                    ks_heat = heat_pollination_coefficient(w.tmax, c.t_heat_crit, c.t_heat_lethal)
+                    if ks_heat < 1.0:
+                        heat_days += 1
+                    k_pol = max(0.0, k_pol - (overlap / c.gdd_flowering_duration) * (1.0 - ks_heat))
+                hi_frac = _clamp((gdd - fl_start) / max(1e-9, c.gdd_maturity - fl_start), 0.0, 1.0)
+                hi = c.hi0 * k_pol * hi_frac
+                active_days += 1
+                stress_sto_sum += ks_sto
+                if gdd >= c.gdd_maturity:
+                    matured = True
+                    maturity_day = w.day
+
+            prev_et_pot = (w.eto * c.kc_tr_x * cc_star + e_pot) if crop_active else 0.0
+
+            # 10. Mass balance -------------------------------------------------------------------
+            s1 = self.storage(theta)
+            err = (s1 - s0) - (w.precip + irr - runoff - deep_perc - evap - transp)
+            max_err = max(max_err, abs(err))
+            theta_lo_seen = min(theta_lo_seen, min(theta))
+            theta_hi_seen = max(theta_hi_seen, max(theta))
+
+            tot["precip"] += w.precip
+            tot["irrigation"] += irr
+            tot["runoff"] += runoff
+            tot["deep_percolation"] += deep_perc
+            tot["evaporation"] += evap
+            tot["transpiration"] += transp
+            tot["transpiration_pot"] += tr_pot
+            tot["eto"] += w.eto
+
+            rz_rel_wc = 1.0 - d_rel if taw > 0.0 else 1.0
+            rec: Dict[str, Any] = {
+                "day": w.day, "doy": w.doy, "tmin": w.tmin, "tmax": w.tmax,
+                "precip": w.precip, "eto": w.eto, "irrigation": irr, "runoff": runoff,
+                "infiltration": infl, "deep_percolation": deep_perc,
+                "evaporation": evap, "transpiration": transp, "transpiration_pot": tr_pot,
+                "gdd_day": dgdd, "gdd": gdd, "cc": cc, "cc_star": cc_star, "root_depth": zr,
+                "taw_rz": taw, "dr_rz": dr, "d_rel": d_rel, "rz_rel_wc": rz_rel_wc,
+                "ks_exp": ks_exp, "ks_sto": ks_sto, "ks_sen": ks_sen, "ks_cold": ks_cold,
+                "ks_salt": ks_salt, "ks_heat": ks_heat, "k_pol": k_pol,
+                "biomass_t_ha": biomass / 100.0, "hi": hi, "yield_t_ha": biomass * hi / 100.0,
+                "storage_mm": s1, "balance_error_mm": err,
+            }
+            if record_theta:
+                rec["theta"] = list(theta)
+            daily.append(rec)
+
+        summary: Dict[str, Any] = {
+            "crop": c.name, "soil": s.name, "irrigation": m.irrigation,
+            "co2_ppm": self.co2_ppm, "n_days": len(days), "matured": matured,
+            "maturity_day": maturity_day, "biomass_t_ha": biomass / 100.0,
+            "harvest_index": hi, "yield_t_ha": biomass * hi / 100.0,
+            "pollination_factor": k_pol, "heat_stress_flowering_days": heat_days,
+            "mean_ks_sto": stress_sto_sum / active_days if active_days else 1.0,
+            "max_abs_balance_error_mm": max_err,
+            "theta_min_observed": theta_lo_seen, "theta_max_observed": theta_hi_seen,
+            "totals_mm": tot,
+        }
+        return SimulationResult(daily=daily, summary=summary)
+
+    # -- food-system coupling -----------------------------------------------------
+
+    def simulate_shock_scenario(
+        self,
+        weather: Iterable[Union[WeatherDay, Mapping[str, Any]]],
+        region_code: str = "GLOBAL",
+        commodity: Optional[str] = None,
+        baseline_weather: Optional[Iterable[Union[WeatherDay, Mapping[str, Any]]]] = None,
+    ) -> Dict[str, Any]:
+        """Compare a scenario season against a baseline and emit ``fsc-shock-v1``.
+
+        ``baseline_weather`` should be the climatological (no-anomaly) season for the
+        same site; for synthetic studies use ``generate_synthetic_weather`` with the
+        same ``seed`` and no anomalies. If omitted, the preset climatology for this
+        crop with seed 42 and the scenario's season length is used.
+
+        The fractional production shock is (Y_scen - Y_base) / Y_base, assuming
+        unchanged harvested area. It is ``None`` when the baseline yield is zero.
+        """
+        scen_days = _as_weather(weather)
+        if baseline_weather is None:
+            climate = self.crop.name if self.crop.name in CLIMATE_PRESETS else "maize"
+            base_days = generate_synthetic_weather(n_days=len(scen_days), seed=42, climate=climate)
+        else:
+            base_days = _as_weather(baseline_weather)
+        base = self.simulate(base_days).summary
+        scen = self.simulate(scen_days).summary
+        y_b = base["yield_t_ha"]
+        y_s = scen["yield_t_ha"]
+        shock = (y_s - y_b) / y_b if y_b > 0.0 else None
+        return {
+            "schema": FSC_SCHEMA,
+            "model": "open-aquacrop",
+            "model_version": __version__,
+            "validation_status": VALIDATION_STATUS,
+            "region_code": str(region_code),
+            "commodity": commodity or self.crop.name,
+            "crop": self.crop.name,
+            "soil": self.soil.name,
+            "management": asdict(self.management),
+            "co2_ppm": self.co2_ppm,
+            "baseline_yield_t_ha": y_b,
+            "scenario_yield_t_ha": y_s,
+            "production_shock_fraction": shock,
+            "diagnostics": {
+                "baseline": _diagnostics(base),
+                "scenario": _diagnostics(scen),
+                "max_abs_balance_error_mm": max(base["max_abs_balance_error_mm"],
+                                                scen["max_abs_balance_error_mm"]),
+            },
+        }
+
+
+def _diagnostics(summary: Mapping[str, Any]) -> Dict[str, Any]:
+    t = summary["totals_mm"]
+    return {
+        "yield_t_ha": summary["yield_t_ha"],
+        "biomass_t_ha": summary["biomass_t_ha"],
+        "harvest_index": summary["harvest_index"],
+        "matured": summary["matured"],
+        "maturity_day": summary["maturity_day"],
+        "pollination_factor": summary["pollination_factor"],
+        "heat_stress_flowering_days": summary["heat_stress_flowering_days"],
+        "mean_ks_sto": summary["mean_ks_sto"],
+        "precip_mm": t["precip"],
+        "irrigation_mm": t["irrigation"],
+        "runoff_mm": t["runoff"],
+        "deep_percolation_mm": t["deep_percolation"],
+        "evaporation_mm": t["evaporation"],
+        "transpiration_mm": t["transpiration"],
+        "eta_mm": t["evaporation"] + t["transpiration"],
+        "transpiration_deficit_fraction": (1.0 - t["transpiration"] / t["transpiration_pot"])
+        if t["transpiration_pot"] > 0.0 else 0.0,
+        "max_abs_balance_error_mm": summary["max_abs_balance_error_mm"],
+    }
+
+
+__all__ = [
+    "__version__", "N_COMPARTMENTS", "CO2_REF_PPM", "FSC_SCHEMA", "VALIDATION_STATUS",
+    "CropParams", "SoilParams", "ManagementOptions", "WeatherDay", "IRRIGATION_MODES",
+    "CROP_PRESETS", "SOIL_PRESETS", "CLIMATE_PRESETS", "SEASON_DAYS",
+    "Mulberry32", "generate_synthetic_weather", "extraterrestrial_radiation", "hargreaves_eto",
+    "growing_degree_days", "water_stress_coefficient", "cold_stress_coefficient",
+    "salinity_stress_coefficient", "heat_pollination_coefficient", "co2_wp_factor",
+    "micro_advection_cc", "drainage_tau", "curve_number_runoff",
+    "SimulationResult", "OpenAquaCropEngine",
+]

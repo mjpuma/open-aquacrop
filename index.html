@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenAquaCrop Studio: interactive crop-water productivity simulator</title>
+<meta name="description" content="Browser simulator of an independent, clean-room implementation of the FAO-66 AquaCrop daily crop-water productivity equations. Alpha; not verified against official FAO AquaCrop outputs.">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<style>
+  :root {
+    --surface-1: #ffffff;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --grid: #e6e6e6;
+    --series-base: #257de0;   /* categorical slot 1: baseline */
+    --series-scen: #f47230;   /* categorical slot 2: scenario */
+  }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .ctl label { display:block; font-size:.75rem; font-weight:600; color:var(--text-secondary); margin-bottom:.15rem; }
+  .ctl select, .ctl input[type=text], .ctl input[type=number] { width:100%; border:1px solid #d4d4d8; border-radius:.375rem; padding:.3rem .5rem; font-size:.85rem; background:#fff; }
+  .ctl input[type=range] { width:100%; }
+  .val { font-variant-numeric: tabular-nums; color:var(--text-primary); font-weight:600; }
+  .swatch { display:inline-block; width:.8rem; height:.25rem; border-radius:2px; vertical-align:middle; margin-right:.3rem; }
+  pre { white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body class="bg-zinc-50 text-zinc-900">
+<header class="bg-white border-b border-zinc-200">
+  <div class="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-bold">OpenAquaCrop Studio</h1>
+      <p class="text-sm text-zinc-600">Daily crop-water productivity (FAO-66 equations), 10-layer soil water balance, compound heat and drought shocks.</p>
+    </div>
+    <div class="flex flex-wrap gap-2 text-xs">
+      <span class="px-2 py-1 rounded bg-amber-100 text-amber-900 font-semibold">Alpha: not verified against official FAO AquaCrop v7.x outputs</span>
+      <a class="px-2 py-1 rounded bg-zinc-100 hover:bg-zinc-200" href="https://github.com/mjpuma/open-aquacrop">GitHub</a>
+      <a class="px-2 py-1 rounded bg-zinc-100 hover:bg-zinc-200" href="https://github.com/mjpuma/open-aquacrop/blob/main/docs/FORMULATION.md">Formulation</a>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-7xl mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-5">
+  <!-- Controls -->
+  <aside class="bg-white rounded-xl border border-zinc-200 p-4 space-y-3 h-fit">
+    <div class="ctl"><label for="crop">Crop and regional preset</label>
+      <select id="crop"></select></div>
+    <div class="ctl"><label for="soil">Soil</label>
+      <select id="soil">
+        <option value="silt_loam">Silt loam</option>
+        <option value="sandy_loam">Sandy loam</option>
+        <option value="clay_loam">Clay loam</option>
+      </select></div>
+    <div class="ctl"><label for="irrigation">Irrigation</label>
+      <select id="irrigation">
+        <option value="rainfed">Rainfed</option>
+        <option value="net_requirement">Net requirement (refill to FC)</option>
+        <option value="deficit_50">Deficit (50% of potential ET)</option>
+      </select></div>
+    <div class="ctl"><label for="rain">Rainfall anomaly: <span class="val" id="rainV"></span></label>
+      <input type="range" id="rain" min="-100" max="50" step="5" value="-30"></div>
+    <div class="ctl"><label for="temp">Temperature anomaly: <span class="val" id="tempV"></span></label>
+      <input type="range" id="temp" min="-3" max="6" step="0.5" value="1.5"></div>
+    <fieldset class="border border-zinc-200 rounded-lg p-2 space-y-2">
+      <legend class="text-xs font-semibold text-zinc-600 px-1">Drought window (no rain)</legend>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="ctl"><label for="dStart">Start day</label><input type="number" id="dStart" min="0" value="40"></div>
+        <div class="ctl"><label for="dEnd">End day</label><input type="number" id="dEnd" min="0" value="80"></div>
+      </div>
+      <div class="ctl"><label for="heat">Extra heat in window: <span class="val" id="heatV"></span></label>
+        <input type="range" id="heat" min="0" max="8" step="0.5" value="3"></div>
+      <label class="text-xs flex items-center gap-2"><input type="checkbox" id="dOn" checked> Apply drought window</label>
+    </fieldset>
+    <div class="ctl"><label for="mulch">Organic mulch cover: <span class="val" id="mulchV"></span></label>
+      <input type="range" id="mulch" min="0" max="100" step="5" value="0"></div>
+    <div class="ctl"><label for="co2">Atmospheric CO&#8322;: <span class="val" id="co2V"></span></label>
+      <input type="range" id="co2" min="280" max="800" step="10" value="420"></div>
+    <div class="ctl"><label for="init">Initial soil water (fraction of PWP&#8594;FC): <span class="val" id="initV"></span></label>
+      <input type="range" id="init" min="0" max="100" step="5" value="70"></div>
+    <div class="grid grid-cols-2 gap-2">
+      <div class="ctl"><label for="seed">Weather seed</label><input type="number" id="seed" value="42"></div>
+      <div class="ctl"><label for="region">Region (ISO3)</label><input type="text" id="region" value="USA" maxlength="12"></div>
+    </div>
+    <p class="text-xs text-zinc-500">Baseline = same seed, soil, management and CO&#8322; with no anomalies. Scenario = with the anomalies above.</p>
+  </aside>
+
+  <!-- Results -->
+  <section class="space-y-4 min-w-0">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3" id="kpis"></div>
+
+    <div class="flex items-center gap-4 text-sm text-zinc-700">
+      <span><span class="swatch" style="background:var(--series-base)"></span>Baseline</span>
+      <span><span class="swatch" style="background:var(--series-scen)"></span>Scenario</span>
+    </div>
+
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      <figure class="bg-white rounded-xl border border-zinc-200 p-3">
+        <figcaption class="text-sm font-semibold mb-1">Green canopy cover (%)</figcaption>
+        <div class="h-56"><canvas id="chCC" aria-label="Canopy cover chart"></canvas></div>
+      </figure>
+      <figure class="bg-white rounded-xl border border-zinc-200 p-3">
+        <figcaption class="text-sm font-semibold mb-1">Root-zone water content (% of total available water)</figcaption>
+        <div class="h-56"><canvas id="chRZ" aria-label="Root-zone moisture chart"></canvas></div>
+      </figure>
+      <figure class="bg-white rounded-xl border border-zinc-200 p-3">
+        <figcaption class="text-sm font-semibold mb-1">Cumulative above-ground biomass (t/ha)</figcaption>
+        <div class="h-56"><canvas id="chB" aria-label="Biomass chart"></canvas></div>
+      </figure>
+      <figure class="bg-white rounded-xl border border-zinc-200 p-3">
+        <figcaption class="text-sm font-semibold mb-1">Yield, B &times; HI (t/ha)</figcaption>
+        <div class="h-56"><canvas id="chY" aria-label="Yield chart"></canvas></div>
+      </figure>
+      <figure class="bg-white rounded-xl border border-zinc-200 p-3 xl:col-span-2">
+        <figcaption class="text-sm font-semibold mb-1">Scenario forcing: daily rainfall + irrigation (mm)</figcaption>
+        <div class="h-40"><canvas id="chW" aria-label="Rainfall chart"></canvas></div>
+      </figure>
+    </div>
+
+    <div class="bg-white rounded-xl border border-zinc-200 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h2 class="font-semibold">FSC-WorldModelers shock export (<code>fsc-shock-v1</code>)</h2>
+        <div class="flex gap-2">
+          <button id="copyBtn" class="px-3 py-1.5 text-sm rounded-md bg-zinc-100 hover:bg-zinc-200">Copy JSON</button>
+          <button id="dlBtn" class="px-3 py-1.5 text-sm rounded-md bg-zinc-900 text-white hover:bg-zinc-700">Download JSON</button>
+        </div>
+      </div>
+      <pre id="json" class="text-xs bg-zinc-50 border border-zinc-200 rounded p-3 max-h-72 overflow-auto"></pre>
+    </div>
+
+    <p class="text-xs text-zinc-500 leading-relaxed">
+      Independent clean-room implementation of the equations published in FAO Irrigation and Drainage Paper No. 66
+      (Steduto et al., 2012). Not affiliated with or endorsed by FAO. Daily mass-balance closure is checked on every
+      timestep (shown above); numerical agreement with the official FAO AquaCrop program has not yet been benchmarked.
+      Presets and synthetic weather are illustrative, not calibrated. Developed within the Food for Humanity Initiative,
+      Columbia Climate School. MIT License.
+    </p>
+  </section>
+</main>
+
+<script id="oac-engine">
+// BEGIN OAC ENGINE ------------------------------------------------------------
+// JavaScript port of open_aquacrop/engine.py. Keep both in step: every equation
+// here mirrors the Python function of the same name (see docs/FORMULATION.md).
+var OAC = (function () {
+  "use strict";
+  var VERSION = "0.1.0";
+  var CO2_REF_PPM = 369.41, MULCH_ALPHA = 0.50, KEX = 1.10, EVAP_DECLINE_FK = 4.0;
+  var Z_EVAP_M = 0.15, Z_CN_M = 0.30, ROOT_SINK_WEIGHTS = [0.40, 0.30, 0.20, 0.10];
+  var CN_LAMBDA = 0.20, COLD_SHAPE = 3.0, CO2_B_STED = 0.000138, CO2_B_FACE = 0.001165, CC_DEAD = 0.001;
+  var FSC_SCHEMA = "fsc-shock-v1", VALIDATION_STATUS = "alpha-unverified-against-FAO-AquaCrop-v7";
+
+  function crop(o) { return o; }
+  var CROP_PRESETS = {
+    maize: crop({ name: "maize", region: "Temperate summer maize (US Corn Belt type)", photosynthesis: "C4",
+      t_base: 8.0, t_upper: 30.0, gdd_emergence: 80.0, gdd_max_root: 1400.0, gdd_flowering: 880.0,
+      gdd_flowering_duration: 180.0, gdd_senescence: 1400.0, gdd_maturity: 1700.0, z_root_min: 0.30, z_root_max: 1.70,
+      cc0: 0.0049, ccx: 0.96, cgc: 0.0125, cdc: 0.0090, kc_tr_x: 1.05, wp_star: 33.7, hi0: 0.48, wp_yield_factor: 1.0,
+      co2_sink_strength: 0.0, p_exp_upper: 0.14, p_exp_lower: 0.72, f_shape_exp: 2.9, p_sto_upper: 0.69, f_shape_sto: 6.0,
+      p_sen_upper: 0.69, f_shape_sen: 2.7, gdd_cold_upper: 12.0, t_heat_crit: 40.0, t_heat_lethal: 45.0,
+      ece_lower: 2.0, ece_upper: 10.0 }),
+    wheat: crop({ name: "wheat", region: "Mediterranean winter wheat (Tunis type)", photosynthesis: "C3",
+      t_base: 0.0, t_upper: 26.0, gdd_emergence: 150.0, gdd_max_root: 1000.0, gdd_flowering: 1250.0,
+      gdd_flowering_duration: 200.0, gdd_senescence: 1700.0, gdd_maturity: 2400.0, z_root_min: 0.30, z_root_max: 1.50,
+      cc0: 0.0675, ccx: 0.96, cgc: 0.0050, cdc: 0.0040, kc_tr_x: 1.10, wp_star: 15.0, hi0: 0.48, wp_yield_factor: 1.0,
+      co2_sink_strength: 0.5, p_exp_upper: 0.20, p_exp_lower: 0.65, f_shape_exp: 5.0, p_sto_upper: 0.65, f_shape_sto: 2.5,
+      p_sen_upper: 0.70, f_shape_sen: 2.5, gdd_cold_upper: 14.0, t_heat_crit: 35.0, t_heat_lethal: 40.0,
+      ece_lower: 6.0, ece_upper: 20.0 }),
+    rice: crop({ name: "rice", region: "South Asian kharif rice (aerobic, non-ponded approximation)", photosynthesis: "C3",
+      t_base: 8.0, t_upper: 30.0, gdd_emergence: 50.0, gdd_max_root: 900.0, gdd_flowering: 1150.0,
+      gdd_flowering_duration: 350.0, gdd_senescence: 1500.0, gdd_maturity: 1900.0, z_root_min: 0.30, z_root_max: 0.50,
+      cc0: 0.0600, ccx: 0.95, cgc: 0.0090, cdc: 0.0070, kc_tr_x: 1.10, wp_star: 19.0, hi0: 0.43, wp_yield_factor: 1.0,
+      co2_sink_strength: 0.5, p_exp_upper: 0.00, p_exp_lower: 0.40, f_shape_exp: 3.0, p_sto_upper: 0.50, f_shape_sto: 3.0,
+      p_sen_upper: 0.55, f_shape_sen: 3.0, gdd_cold_upper: 10.0, t_heat_crit: 35.0, t_heat_lethal: 40.0,
+      ece_lower: 3.0, ece_upper: 11.5 }),
+    sorghum: crop({ name: "sorghum", region: "Semi-arid tropical sorghum (Sahel / Deccan type)", photosynthesis: "C4",
+      t_base: 8.0, t_upper: 30.0, gdd_emergence: 60.0, gdd_max_root: 1100.0, gdd_flowering: 1050.0,
+      gdd_flowering_duration: 200.0, gdd_senescence: 1300.0, gdd_maturity: 1600.0, z_root_min: 0.30, z_root_max: 1.80,
+      cc0: 0.0200, ccx: 0.80, cgc: 0.0120, cdc: 0.0080, kc_tr_x: 1.00, wp_star: 33.7, hi0: 0.45, wp_yield_factor: 1.0,
+      co2_sink_strength: 0.0, p_exp_upper: 0.15, p_exp_lower: 0.65, f_shape_exp: 3.0, p_sto_upper: 0.75, f_shape_sto: 3.0,
+      p_sen_upper: 0.75, f_shape_sen: 3.0, gdd_cold_upper: 12.0, t_heat_crit: 40.0, t_heat_lethal: 45.0,
+      ece_lower: 6.8, ece_upper: 20.0 })
+  };
+  var SOIL_PRESETS = {
+    silt_loam: { name: "silt_loam", theta_sat: 0.46, theta_fc: 0.31, theta_pwp: 0.13, ksat_mm_day: 575.0, curve_number: 61.0, rew_mm: 10.0, z_max_m: 2.0 },
+    sandy_loam: { name: "sandy_loam", theta_sat: 0.41, theta_fc: 0.22, theta_pwp: 0.10, ksat_mm_day: 1200.0, curve_number: 46.0, rew_mm: 8.0, z_max_m: 2.0 },
+    clay_loam: { name: "clay_loam", theta_sat: 0.50, theta_fc: 0.39, theta_pwp: 0.23, ksat_mm_day: 125.0, curve_number: 72.0, rew_mm: 11.0, z_max_m: 2.0 }
+  };
+  var CLIMATE_PRESETS = {
+    maize: { latitude: 42.0, start_doy: 121, t_mean: 11.5, t_amp: 14.0, dtr: 11.0, rain_prob: 0.30, rain_mean_mm: 10.0 },
+    wheat: { latitude: 36.8, start_doy: 320, t_mean: 18.5, t_amp: 7.5, dtr: 9.0, rain_prob: 0.22, rain_mean_mm: 8.0 },
+    rice: { latitude: 17.4, start_doy: 170, t_mean: 26.5, t_amp: 4.0, dtr: 8.0, rain_prob: 0.50, rain_mean_mm: 12.0 },
+    sorghum: { latitude: 13.5, start_doy: 170, t_mean: 29.0, t_amp: 4.0, dtr: 11.0, rain_prob: 0.30, rain_mean_mm: 12.0 }
+  };
+  var SEASON_DAYS = { maize: 150, wheat: 200, rice: 120, sorghum: 110 };
+
+  // mulberry32: bit-identical to engine.Mulberry32
+  function Mulberry32(seed) { this.state = seed >>> 0; }
+  Mulberry32.prototype.random = function () {
+    this.state = (this.state + 0x6D2B79F5) >>> 0;
+    var t = this.state;
+    t = Math.imul(t ^ (t >>> 15), 1 | t) >>> 0;
+    t = (((t + Math.imul(t ^ (t >>> 7), 61 | t)) >>> 0) ^ t) >>> 0;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  Mulberry32.prototype.normal = function () {
+    var u1 = 1.0 - this.random(), u2 = this.random();
+    return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+  };
+
+  function clamp(x, lo, hi) { return x < lo ? lo : (x > hi ? hi : x); }
+
+  function extraterrestrialRadiation(lat, doy) {
+    var phi = lat * Math.PI / 180.0;
+    var dr = 1.0 + 0.033 * Math.cos(2.0 * Math.PI * doy / 365.0);
+    var delta = 0.409 * Math.sin(2.0 * Math.PI * doy / 365.0 - 1.39);
+    var ws = Math.acos(Math.min(1.0, Math.max(-1.0, -Math.tan(phi) * Math.tan(delta))));
+    var ra = (24.0 * 60.0 / Math.PI) * 0.0820 * dr *
+      (ws * Math.sin(phi) * Math.sin(delta) + Math.cos(phi) * Math.cos(delta) * Math.sin(ws));
+    return Math.max(0.0, ra);
+  }
+  function hargreavesEto(tmin, tmax, ra) {
+    var tmean = 0.5 * (tmin + tmax);
+    return Math.max(0.0, 0.0023 * 0.408 * ra * (tmean + 17.8) * Math.sqrt(Math.max(0.0, tmax - tmin)));
+  }
+
+  // opts: {n_days, seed, climate, rain_anomaly, temp_anomaly, drought_window:[a,b]|null, drought_heat_anomaly}
+  function generateSyntheticWeather(opts) {
+    opts = opts || {};
+    var climate = opts.climate || "maize";
+    var clim = typeof climate === "string" ? CLIMATE_PRESETS[climate] : climate;
+    var n = opts.n_days != null ? opts.n_days : (typeof climate === "string" ? (SEASON_DAYS[climate] || 160) : 160);
+    var rng = new Mulberry32(opts.seed != null ? opts.seed : 42);
+    var rainAnom = opts.rain_anomaly || 0, tAnom = opts.temp_anomaly || 0;
+    var dw = opts.drought_window || null, dHeat = opts.drought_heat_anomaly || 0;
+    var hemi = clim.latitude >= 0 ? 1.0 : -1.0;
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var doy = ((clim.start_doy + i - 1) % 365) + 1;
+      var uWet = rng.random(), uAmt = rng.random(), zT = rng.normal(), zR = rng.normal();
+      var seasonal = Math.sin(2.0 * Math.PI * (doy - 105) / 365.0);
+      var tmean = clim.t_mean + hemi * clim.t_amp * seasonal + 1.5 * zT + tAnom;
+      var dtr = Math.max(2.0, clim.dtr + 1.0 * zR);
+      var tmax = tmean + 0.5 * dtr, tmin = tmean - 0.5 * dtr;
+      var precip = 0.0;
+      if (uWet < clim.rain_prob) precip = -clim.rain_mean_mm * Math.log(1.0 - uAmt);
+      precip = Math.max(0.0, precip * (1.0 + rainAnom));
+      if (dw && dw[0] <= i && i <= dw[1]) { precip = 0.0; tmax += dHeat; tmin += dHeat; }
+      var eto = hargreavesEto(tmin, tmax, extraterrestrialRadiation(clim.latitude, doy));
+      out.push({ day: i, doy: doy, tmin: tmin, tmax: tmax, precip: precip, eto: eto });
+    }
+    return out;
+  }
+
+  function growingDegreeDays(tmin, tmax, tb, tu) {
+    return Math.max(0.0, 0.5 * (clamp(tmax, tb, tu) + clamp(tmin, tb, tu)) - tb);
+  }
+  function waterStressCoefficient(dRel, pUp, pLo, f) {
+    if (dRel <= pUp) return 1.0;
+    if (dRel >= pLo) return 0.0;
+    var s = (dRel - pUp) / (pLo - pUp);
+    if (Math.abs(f) < 1e-9) return 1.0 - s;
+    return clamp(1.0 - (Math.exp(s * f) - 1.0) / (Math.exp(f) - 1.0), 0.0, 1.0);
+  }
+  function coldStressCoefficient(gddDay, up) {
+    if (up <= 0.0) return 1.0;
+    return waterStressCoefficient(1.0 - gddDay / up, 0.0, 1.0, COLD_SHAPE);
+  }
+  function salinityStressCoefficient(ece, lo, hi) {
+    if (ece <= lo) return 1.0;
+    if (ece >= hi) return 0.0;
+    return 1.0 - (ece - lo) / (hi - lo);
+  }
+  function heatPollinationCoefficient(tmax, tc, tl) {
+    if (tmax <= tc) return 1.0;
+    if (tmax >= tl) return 0.0;
+    return 1.0 - (tmax - tc) / (tl - tc);
+  }
+  function co2WpFactor(co2, fsink) {
+    var w = clamp(1.0 - (550.0 - co2) / (550.0 - CO2_REF_PPM), 0.0, 1.0);
+    var b = (1.0 - w) * CO2_B_STED + w * (fsink * CO2_B_STED + (1.0 - fsink) * CO2_B_FACE);
+    return (co2 / CO2_REF_PPM) / (1.0 + (co2 - CO2_REF_PPM) * b);
+  }
+  function microAdvectionCC(cc) { return clamp(1.72 * cc - cc * cc + 0.30 * Math.pow(cc, 3), 0.0, 1.0); }
+  function drainageTau(ksat) { return clamp(0.0866 * Math.pow(ksat, 0.35), 0.0, 1.0); }
+  function curveNumberRunoff(p, cn2, wTop) {
+    if (p <= 0.0) return 0.0;
+    var cn1 = cn2 / (2.281 - 0.01281 * cn2), cn3 = cn2 / (0.427 + 0.00573 * cn2);
+    var w = clamp(wTop, 0.0, 1.0);
+    var cn = w <= 0.5 ? cn1 + (cn2 - cn1) * (w / 0.5) : cn2 + (cn3 - cn2) * ((w - 0.5) / 0.5);
+    cn = clamp(cn, 1.0, 100.0);
+    var s = 25400.0 / cn - 254.0, ia = CN_LAMBDA * s;
+    if (p <= ia) return 0.0;
+    return (p - ia) * (p - ia) / (p - ia + s);
+  }
+
+  // cfg: {crop, soil, management:{irrigation, net_irrigation_threshold, mulch_cover, wetted_fraction,
+  //       fertility_stress, ece_dsm}, co2_ppm, initial_rel_wc, n_compartments}
+  function Engine(cfg) {
+    cfg = cfg || {};
+    this.crop = typeof cfg.crop === "object" ? cfg.crop : CROP_PRESETS[cfg.crop || "maize"];
+    this.soil = typeof cfg.soil === "object" ? cfg.soil : SOIL_PRESETS[cfg.soil || "silt_loam"];
+    var m = cfg.management || {};
+    this.management = {
+      irrigation: m.irrigation || "rainfed",
+      net_irrigation_threshold: m.net_irrigation_threshold != null ? m.net_irrigation_threshold : 0.10,
+      mulch_cover: m.mulch_cover || 0.0, wetted_fraction: m.wetted_fraction != null ? m.wetted_fraction : 1.0,
+      fertility_stress: m.fertility_stress || 0.0, ece_dsm: m.ece_dsm || 0.0
+    };
+    this.co2_ppm = cfg.co2_ppm != null ? cfg.co2_ppm : CO2_REF_PPM;
+    this.initial_rel_wc = cfg.initial_rel_wc != null ? cfg.initial_rel_wc : 1.0;
+    this.n = cfg.n_compartments || 10;
+    this.dz = this.soil.z_max_m / this.n;
+    this.z_root_max = Math.min(this.crop.z_root_max, this.soil.z_max_m);
+    this.tau = drainageTau(this.soil.ksat_mm_day);
+  }
+  Engine.prototype._overlap = function (l, zt, zb) {
+    var a = l * this.dz, b = (l + 1) * this.dz;
+    return Math.max(0.0, Math.min(b, zb) - Math.max(a, zt));
+  };
+  Engine.prototype.rootDepth = function (gdd) {
+    var c = this.crop, z0 = Math.min(c.z_root_min, this.z_root_max);
+    if (gdd <= c.gdd_emergence) return z0;
+    var frac = clamp((gdd - c.gdd_emergence) / Math.max(1e-9, c.gdd_max_root - c.gdd_emergence), 0.0, 1.0);
+    return z0 + (this.z_root_max - z0) * frac;
+  };
+  Engine.prototype._rootZone = function (theta, zr) {
+    var s = this.soil, taw = 0.0, dr = 0.0;
+    for (var l = 0; l < this.n; l++) {
+      var f = this._overlap(l, 0.0, zr) * 1000.0;
+      if (f <= 0.0) continue;
+      taw += (s.theta_fc - s.theta_pwp) * f;
+      dr += (s.theta_fc - theta[l]) * f;
+    }
+    return [taw, Math.max(0.0, dr)];
+  };
+  Engine.prototype._rootWeights = function (zr) {
+    var q = zr / 4.0, w = [];
+    for (var l = 0; l < this.n; l++) {
+      var acc = 0.0;
+      for (var k = 0; k < 4; k++) acc += this._overlap(l, k * q, (k + 1) * q) * ROOT_SINK_WEIGHTS[k] / q;
+      w.push(acc);
+    }
+    return w;
+  };
+  Engine.prototype.storage = function (theta) {
+    var t = 0.0; for (var l = 0; l < theta.length; l++) t += theta[l];
+    return t * this.dz * 1000.0;
+  };
+
+  Engine.prototype.simulate = function (days) {
+    var c = this.crop, s = this.soil, m = this.management, n = this.n, dz = this.dz, vol = dz * 1000.0;
+    var theta = [], l;
+    for (l = 0; l < n; l++) theta.push(s.theta_pwp + this.initial_rel_wc * (s.theta_fc - s.theta_pwp));
+    var thetaMin = 0.5 * s.theta_pwp;
+    var fCo2 = co2WpFactor(this.co2_ppm, c.co2_sink_strength), fFert = 1.0 - m.fertility_stress;
+    var ksSalt = salinityStressCoefficient(m.ece_dsm, c.ece_lower, c.ece_upper);
+    var mulchFactor = 1.0 - MULCH_ALPHA * m.mulch_cover;
+    var nEvap = 0; for (l = 0; l < n; l++) if (l * dz < Z_EVAP_M) nEvap++;
+    nEvap = Math.max(1, nEvap);
+    var cnW = [], cnDepth = 0.0;
+    for (l = 0; l < n; l++) { cnW.push(this._overlap(l, 0.0, Z_CN_M)); cnDepth += cnW[l]; }
+
+    var gdd = 0.0, cc = 0.0, ccxAct = 0.0, biomass = 0.0, kPol = 1.0, hi = 0.0;
+    var emerged = false, matured = false, canopyDead = false, maturityDay = null;
+    var wSurf = 0.0, lastWetByIrr = false, prevEtPot = 0.0;
+    var flStart = c.gdd_flowering, flEnd = c.gdd_flowering + c.gdd_flowering_duration;
+    var tot = { precip: 0, irrigation: 0, runoff: 0, deep_percolation: 0, evaporation: 0, transpiration: 0, transpiration_pot: 0, eto: 0 };
+    var maxErr = 0.0, heatDays = 0, stoSum = 0.0, activeDays = 0;
+    var thLo = Math.min.apply(null, theta), thHi = Math.max.apply(null, theta);
+    var daily = [];
+
+    for (var i = 0; i < days.length; i++) {
+      var w = days[i];
+      var s0 = this.storage(theta);
+      var cropActive = !matured;
+
+      // 1. thermal time
+      var dgdd = growingDegreeDays(w.tmin, w.tmax, c.t_base, c.t_upper);
+      var gddPrev = gdd;
+      if (cropActive) {
+        gdd += dgdd;
+        if (!emerged && gdd >= c.gdd_emergence) { emerged = true; cc = c.cc0; ccxAct = c.cc0; }
+      }
+      var zr = this.rootDepth(gdd);
+
+      // 2. irrigation
+      var irr = 0.0;
+      if (cropActive && m.irrigation !== "rainfed") {
+        var rz0 = this._rootZone(theta, zr);
+        if (m.irrigation === "net_requirement") {
+          if (rz0[0] > 0.0 && rz0[1] > m.net_irrigation_threshold * rz0[0]) irr = rz0[1];
+        } else if (m.irrigation === "deficit_50") {
+          irr = Math.min(0.5 * prevEtPot, rz0[1]);
+        }
+      }
+
+      // 3. runoff + infiltration
+      var wTop = 0.0;
+      if (cnDepth > 0.0) {
+        for (l = 0; l < n; l++) if (cnW[l] > 0.0) wTop += cnW[l] * (theta[l] - s.theta_pwp) / (s.theta_fc - s.theta_pwp);
+        wTop /= cnDepth;
+      }
+      var runoff = curveNumberRunoff(w.precip, s.curve_number, wTop);
+      var infl = w.precip - runoff + irr;
+      if (infl > s.ksat_mm_day) { runoff += infl - s.ksat_mm_day; infl = s.ksat_mm_day; }
+
+      // 4. drainage cascade
+      theta[0] += infl / vol;
+      var flux = 0.0;
+      for (l = 0; l < n; l++) {
+        theta[l] += flux / vol;
+        var th = theta[l];
+        if (th > s.theta_fc) {
+          var dTh;
+          if (th >= s.theta_sat) dTh = this.tau * (s.theta_sat - s.theta_fc);
+          else dTh = this.tau * (s.theta_sat - s.theta_fc) * (Math.exp(th - s.theta_fc) - 1.0) / (Math.exp(s.theta_sat - s.theta_fc) - 1.0);
+          dTh = Math.max(dTh, th - s.theta_sat);
+          dTh = Math.min(dTh, th - s.theta_fc);
+          var newTh = (th - dTh > s.theta_sat) ? s.theta_sat : th - dTh;
+          flux = (th - newTh) * vol;
+          theta[l] = newTh;
+        } else {
+          flux = 0.0;
+        }
+      }
+      var deepPerc = flux;
+
+      // 5. stresses
+      var rz = this._rootZone(theta, zr), taw = rz[0], dr = rz[1];
+      var dRel = taw > 0.0 ? dr / taw : 0.0;
+      var ksExp = waterStressCoefficient(dRel, c.p_exp_upper, c.p_exp_lower, c.f_shape_exp);
+      var ksSto = waterStressCoefficient(dRel, c.p_sto_upper, 1.0, c.f_shape_sto);
+      var ksSen = waterStressCoefficient(dRel, c.p_sen_upper, 1.0, c.f_shape_sen);
+      var ksCold = coldStressCoefficient(dgdd, c.gdd_cold_upper);
+
+      // 6. canopy
+      if (emerged && cropActive && !canopyDead) {
+        if (gdd < c.gdd_senescence && ksSen >= 1.0) {
+          var cgcEff = c.cgc * ksExp * ksSalt;
+          if (cgcEff > 0.0 && cc < c.ccx) {
+            var half = 0.5 * c.ccx;
+            if (cc <= half) {
+              var grown = cc * Math.exp(cgcEff * dgdd);
+              if (grown > half) {
+                var tCross = Math.log(half / cc) / cgcEff;
+                cc = c.ccx - half * Math.exp(-cgcEff * (dgdd - tCross));
+              } else cc = grown;
+            } else {
+              cc = c.ccx - (c.ccx - cc) * Math.exp(-cgcEff * dgdd);
+            }
+            cc = Math.min(cc, c.ccx);
+          }
+          ccxAct = Math.max(ccxAct, cc);
+        } else {
+          var cdcEff = gdd >= c.gdd_senescence ? c.cdc * (2.0 - ksSen) : c.cdc * (1.0 - Math.pow(ksSen, 8));
+          var ref = Math.max(ccxAct, 1e-9);
+          var u = Math.max(0.0, 1.0 - cc / ref);
+          var g = (1.0 + 20.0 * u) * Math.exp(cdcEff / ref * dgdd);
+          cc = Math.max(0.0, ref * (1.0 - 0.05 * (g - 1.0)));
+          if (cc < CC_DEAD) { cc = 0.0; canopyDead = true; }
+        }
+      }
+      if (!cropActive) cc = 0.0;
+      var ccStar = microAdvectionCC(cc);
+
+      // 7. soil evaporation
+      if (w.precip > 0.0) lastWetByIrr = false; else if (irr > 0.0) lastWetByIrr = true;
+      if (infl > 0.0) wSurf = Math.min(s.rew_mm, wSurf + infl);
+      var ePot = KEX * (1.0 - ccStar) * w.eto * mulchFactor;
+      if (lastWetByIrr) ePot *= m.wetted_fraction;
+      var e1 = Math.min(ePot, wSurf);
+      wSurf -= e1;
+      var thE = 0.0; for (l = 0; l < nEvap; l++) thE += theta[l]; thE /= nEvap;
+      var wRel = clamp((thE - thetaMin) / (s.theta_fc - thetaMin), 0.0, 1.0);
+      var kr = (Math.exp(EVAP_DECLINE_FK * wRel) - 1.0) / (Math.exp(EVAP_DECLINE_FK) - 1.0);
+      var eReq = e1 + kr * (ePot - e1);
+      var evap = 0.0;
+      for (l = 0; l < nEvap; l++) {
+        if (eReq - evap <= 0.0) break;
+        var availE = Math.max(0.0, (theta[l] - thetaMin) * vol);
+        var takeE = Math.min(availE, eReq - evap);
+        theta[l] -= takeE / vol;
+        evap += takeE;
+      }
+
+      // 8. transpiration
+      var trPot = 0.0, transp = 0.0;
+      if (emerged && cropActive && cc > 0.0) {
+        trPot = w.eto * c.kc_tr_x * ccStar * ksCold * ksSalt;
+        var trReq = trPot * ksSto;
+        if (trReq > 0.0) {
+          var wts = this._rootWeights(zr), takes = [], sumT = 0.0;
+          for (l = 0; l < n; l++) {
+            var tk = 0.0;
+            if (wts[l] > 0.0) tk = Math.min(Math.max(0.0, (theta[l] - s.theta_pwp) * vol), trReq * wts[l]);
+            takes.push(tk); sumT += tk;
+          }
+          var shortfall = trReq - sumT;
+          for (l = 0; l < n; l++) {
+            if (shortfall <= 1e-12) break;
+            if (wts[l] > 0.0) {
+              var av = Math.max(0.0, (theta[l] - s.theta_pwp) * vol) - takes[l];
+              var extra = Math.min(Math.max(0.0, av), shortfall);
+              takes[l] += extra; shortfall -= extra;
+            }
+          }
+          for (l = 0; l < n; l++) if (takes[l] > 0.0) { theta[l] -= takes[l] / vol; transp += takes[l]; }
+        }
+      }
+
+      // 9. biomass, pollination, HI
+      var ksHeat = 1.0;
+      if (emerged && cropActive) {
+        var fYield = gdd > flStart ? c.wp_yield_factor : 1.0;
+        if (transp > 0.0 && w.eto > 0.0) biomass += c.wp_star * fCo2 * (transp / w.eto) * fFert * fYield;
+        var ov = Math.max(0.0, Math.min(gdd, flEnd) - Math.max(gddPrev, flStart));
+        if (ov > 0.0) {
+          ksHeat = heatPollinationCoefficient(w.tmax, c.t_heat_crit, c.t_heat_lethal);
+          if (ksHeat < 1.0) heatDays++;
+          kPol = Math.max(0.0, kPol - (ov / c.gdd_flowering_duration) * (1.0 - ksHeat));
+        }
+        var hiFrac = clamp((gdd - flStart) / Math.max(1e-9, c.gdd_maturity - flStart), 0.0, 1.0);
+        hi = c.hi0 * kPol * hiFrac;
+        activeDays++; stoSum += ksSto;
+        if (gdd >= c.gdd_maturity) { matured = true; maturityDay = w.day; }
+      }
+      prevEtPot = cropActive ? (w.eto * c.kc_tr_x * ccStar + ePot) : 0.0;
+
+      // 10. mass balance
+      var s1 = this.storage(theta);
+      var err = (s1 - s0) - (w.precip + irr - runoff - deepPerc - evap - transp);
+      maxErr = Math.max(maxErr, Math.abs(err));
+      thLo = Math.min(thLo, Math.min.apply(null, theta));
+      thHi = Math.max(thHi, Math.max.apply(null, theta));
+      tot.precip += w.precip; tot.irrigation += irr; tot.runoff += runoff; tot.deep_percolation += deepPerc;
+      tot.evaporation += evap; tot.transpiration += transp; tot.transpiration_pot += trPot; tot.eto += w.eto;
+
+      daily.push({
+        day: w.day, doy: w.doy, tmin: w.tmin, tmax: w.tmax, precip: w.precip, eto: w.eto, irrigation: irr,
+        runoff: runoff, infiltration: infl, deep_percolation: deepPerc, evaporation: evap, transpiration: transp,
+        transpiration_pot: trPot, gdd_day: dgdd, gdd: gdd, cc: cc, cc_star: ccStar, root_depth: zr,
+        taw_rz: taw, dr_rz: dr, d_rel: dRel, rz_rel_wc: taw > 0.0 ? 1.0 - dRel : 1.0,
+        ks_exp: ksExp, ks_sto: ksSto, ks_sen: ksSen, ks_cold: ksCold, ks_salt: ksSalt, ks_heat: ksHeat, k_pol: kPol,
+        biomass_t_ha: biomass / 100.0, hi: hi, yield_t_ha: biomass * hi / 100.0, storage_mm: s1, balance_error_mm: err
+      });
+    }
+    return {
+      daily: daily,
+      summary: {
+        crop: c.name, soil: s.name, irrigation: m.irrigation, co2_ppm: this.co2_ppm, n_days: days.length,
+        matured: matured, maturity_day: maturityDay, biomass_t_ha: biomass / 100.0, harvest_index: hi,
+        yield_t_ha: biomass * hi / 100.0, pollination_factor: kPol, heat_stress_flowering_days: heatDays,
+        mean_ks_sto: activeDays ? stoSum / activeDays : 1.0, max_abs_balance_error_mm: maxErr,
+        theta_min_observed: thLo, theta_max_observed: thHi, totals_mm: tot
+      }
+    };
+  };
+
+  function diagnostics(sm) {
+    var t = sm.totals_mm;
+    return {
+      yield_t_ha: sm.yield_t_ha, biomass_t_ha: sm.biomass_t_ha, harvest_index: sm.harvest_index,
+      matured: sm.matured, maturity_day: sm.maturity_day, pollination_factor: sm.pollination_factor,
+      heat_stress_flowering_days: sm.heat_stress_flowering_days, mean_ks_sto: sm.mean_ks_sto,
+      precip_mm: t.precip, irrigation_mm: t.irrigation, runoff_mm: t.runoff, deep_percolation_mm: t.deep_percolation,
+      evaporation_mm: t.evaporation, transpiration_mm: t.transpiration, eta_mm: t.evaporation + t.transpiration,
+      transpiration_deficit_fraction: t.transpiration_pot > 0 ? 1.0 - t.transpiration / t.transpiration_pot : 0.0,
+      max_abs_balance_error_mm: sm.max_abs_balance_error_mm
+    };
+  }
+
+  Engine.prototype.simulateShockScenario = function (weather, regionCode, commodity, baselineWeather) {
+    if (!baselineWeather) {
+      var clim = CLIMATE_PRESETS[this.crop.name] ? this.crop.name : "maize";
+      baselineWeather = generateSyntheticWeather({ n_days: weather.length, seed: 42, climate: clim });
+    }
+    var base = this.simulate(baselineWeather), scen = this.simulate(weather);
+    var yb = base.summary.yield_t_ha, ys = scen.summary.yield_t_ha;
+    return {
+      record: {
+        schema: FSC_SCHEMA, model: "open-aquacrop", model_version: VERSION, validation_status: VALIDATION_STATUS,
+        region_code: String(regionCode || "GLOBAL"), commodity: commodity || this.crop.name,
+        crop: this.crop.name, soil: this.soil.name, management: this.management, co2_ppm: this.co2_ppm,
+        baseline_yield_t_ha: yb, scenario_yield_t_ha: ys,
+        production_shock_fraction: yb > 0 ? (ys - yb) / yb : null,
+        diagnostics: {
+          baseline: diagnostics(base.summary), scenario: diagnostics(scen.summary),
+          max_abs_balance_error_mm: Math.max(base.summary.max_abs_balance_error_mm, scen.summary.max_abs_balance_error_mm)
+        }
+      },
+      baseline: base, scenario: scen
+    };
+  };
+
+  return {
+    VERSION: VERSION, CROP_PRESETS: CROP_PRESETS, SOIL_PRESETS: SOIL_PRESETS, CLIMATE_PRESETS: CLIMATE_PRESETS,
+    SEASON_DAYS: SEASON_DAYS, Mulberry32: Mulberry32, generateSyntheticWeather: generateSyntheticWeather, Engine: Engine,
+    co2WpFactor: co2WpFactor, waterStressCoefficient: waterStressCoefficient
+  };
+})();
+if (typeof module !== "undefined" && module.exports) { module.exports = OAC; }
+// END OAC ENGINE --------------------------------------------------------------
+</script>
+
+<script>
+(function () {
+  "use strict";
+  var REGION_DEFAULT = { maize: "USA", wheat: "TUN", rice: "IND", sorghum: "NER" };
+  var $ = function (id) { return document.getElementById(id); };
+  var cropSel = $("crop");
+  Object.keys(OAC.CROP_PRESETS).forEach(function (k) {
+    var o = document.createElement("option");
+    o.value = k; o.textContent = k.charAt(0).toUpperCase() + k.slice(1) + ": " + OAC.CROP_PRESETS[k].region;
+    cropSel.appendChild(o);
+  });
+  var css = getComputedStyle(document.documentElement);
+  var C_BASE = css.getPropertyValue("--series-base").trim(), C_SCEN = css.getPropertyValue("--series-scen").trim();
+  var C_GRID = css.getPropertyValue("--grid").trim(), C_TEXT = css.getPropertyValue("--text-secondary").trim();
+  Chart.defaults.color = C_TEXT;
+  Chart.defaults.font.size = 11;
+
+  function lineChart(id, yTitle, yMax) {
+    return new Chart($(id), {
+      type: "line",
+      data: { labels: [], datasets: [
+        { label: "Baseline", data: [], borderColor: C_BASE, backgroundColor: C_BASE, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0 },
+        { label: "Scenario", data: [], borderColor: C_SCEN, backgroundColor: C_SCEN, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0 }
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: { legend: { display: false },
+          tooltip: { callbacks: { title: function (it) { return "Day " + it[0].label; },
+            label: function (it) { return it.dataset.label + ": " + it.parsed.y.toFixed(2); } } } },
+        scales: {
+          x: { title: { display: true, text: "Days after sowing" }, grid: { display: false }, ticks: { maxTicksLimit: 10 } },
+          y: { title: { display: true, text: yTitle }, beginAtZero: true, suggestedMax: yMax, grid: { color: C_GRID } }
+        }
+      }
+    });
+  }
+  var chCC = lineChart("chCC", "CC (%)", 100), chRZ = lineChart("chRZ", "% of TAW", 100);
+  var chB = lineChart("chB", "t/ha"), chY = lineChart("chY", "t/ha");
+  var chW = new Chart($("chW"), {
+    type: "bar",
+    data: { labels: [], datasets: [
+      { label: "Rain", data: [], backgroundColor: C_BASE, borderRadius: 2, stack: "w" },
+      { label: "Irrigation", data: [], backgroundColor: C_SCEN, borderRadius: 2, stack: "w" }
+    ] },
+    options: { responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: { legend: { display: true, position: "top", align: "end", labels: { boxWidth: 10, boxHeight: 4 } },
+        tooltip: { callbacks: { title: function (it) { return "Day " + it[0].label; },
+          label: function (it) { return it.dataset.label + ": " + it.parsed.y.toFixed(1) + " mm"; } } } },
+      scales: { x: { stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 10 } },
+        y: { stacked: true, beginAtZero: true, title: { display: true, text: "mm/day" }, grid: { color: C_GRID } } } }
+  });
+
+  var lastRecord = null;
+  function fmt(x, d) { return (x == null || !isFinite(x)) ? "n/a" : x.toFixed(d); }
+  function kpi(label, value, sub) {
+    return '<div class="bg-white rounded-xl border border-zinc-200 p-3"><div class="text-xs text-zinc-500">' + label +
+      '</div><div class="text-2xl font-bold tabular-nums">' + value + '</div><div class="text-xs text-zinc-500">' + sub + '</div></div>';
+  }
+
+  function run() {
+    var crop = cropSel.value, n = OAC.SEASON_DAYS[crop];
+    var rain = +$("rain").value, temp = +$("temp").value, heat = +$("heat").value;
+    var mulch = +$("mulch").value, co2 = +$("co2").value, init = +$("init").value, seed = parseInt($("seed").value, 10) || 0;
+    $("rainV").textContent = (rain > 0 ? "+" : "") + rain + "%";
+    $("tempV").textContent = (temp > 0 ? "+" : "") + temp.toFixed(1) + " °C";
+    $("heatV").textContent = "+" + heat.toFixed(1) + " °C";
+    $("mulchV").textContent = mulch + "%";
+    $("co2V").textContent = co2 + " ppm";
+    $("initV").textContent = init + "%";
+    var dStart = Math.max(0, parseInt($("dStart").value, 10) || 0), dEnd = Math.max(dStart, parseInt($("dEnd").value, 10) || 0);
+    var dw = $("dOn").checked ? [dStart, dEnd] : null;
+    var baseW = OAC.generateSyntheticWeather({ n_days: n, seed: seed, climate: crop });
+    var scenW = OAC.generateSyntheticWeather({ n_days: n, seed: seed, climate: crop, rain_anomaly: rain / 100,
+      temp_anomaly: temp, drought_window: dw, drought_heat_anomaly: dw ? heat : 0 });
+    var eng = new OAC.Engine({ crop: crop, soil: $("soil").value, co2_ppm: co2, initial_rel_wc: init / 100,
+      management: { irrigation: $("irrigation").value, mulch_cover: mulch / 100 } });
+    var res = eng.simulateShockScenario(scenW, $("region").value.trim() || "GLOBAL", crop, baseW);
+    var rec = res.record; lastRecord = rec;
+    var b = res.baseline.daily, s = res.scenario.daily, labels = s.map(function (d) { return d.day; });
+    function set(ch, key, scale) {
+      ch.data.labels = labels;
+      ch.data.datasets[0].data = b.map(function (d) { return d[key] * scale; });
+      ch.data.datasets[1].data = s.map(function (d) { return d[key] * scale; });
+      ch.update();
+    }
+    set(chCC, "cc", 100); set(chRZ, "rz_rel_wc", 100); set(chB, "biomass_t_ha", 1); set(chY, "yield_t_ha", 1);
+    chW.data.labels = labels;
+    chW.data.datasets[0].data = s.map(function (d) { return d.precip; });
+    chW.data.datasets[1].data = s.map(function (d) { return d.irrigation; });
+    chW.update();
+
+    var sd = rec.diagnostics.scenario, shock = rec.production_shock_fraction;
+    $("kpis").innerHTML =
+      kpi("Baseline yield", fmt(rec.baseline_yield_t_ha, 2) + " t/ha", "HI " + fmt(rec.diagnostics.baseline.harvest_index, 2)) +
+      kpi("Scenario yield", fmt(rec.scenario_yield_t_ha, 2) + " t/ha", "HI " + fmt(sd.harvest_index, 2) + ", pollination " + fmt(sd.pollination_factor * 100, 0) + "%") +
+      kpi("Production shock", shock == null ? "n/a" : (shock > 0 ? "+" : "") + fmt(shock * 100, 1) + "%", "(Y_scen − Y_base) / Y_base") +
+      kpi("Max daily balance error", rec.diagnostics.max_abs_balance_error_mm.toExponential(1) + " mm",
+        "ETa " + fmt(sd.eta_mm, 0) + " mm, irrigation " + fmt(sd.irrigation_mm, 0) + " mm");
+    $("json").textContent = JSON.stringify(rec, null, 2);
+  }
+
+  cropSel.addEventListener("change", function () { $("region").value = REGION_DEFAULT[cropSel.value] || "GLOBAL"; run(); });
+  ["soil", "irrigation", "rain", "temp", "heat", "mulch", "co2", "init", "seed", "region", "dStart", "dEnd", "dOn"].forEach(function (id) {
+    $(id).addEventListener("input", run); $(id).addEventListener("change", run);
+  });
+  $("dlBtn").addEventListener("click", function () {
+    if (!lastRecord) return;
+    var blob = new Blob([JSON.stringify(lastRecord, null, 2)], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "fsc-shock-" + lastRecord.region_code + "-" + lastRecord.commodity + ".json";
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+  $("copyBtn").addEventListener("click", function () {
+    if (!lastRecord || !navigator.clipboard) return;
+    navigator.clipboard.writeText(JSON.stringify(lastRecord, null, 2)).then(function () {
+      $("copyBtn").textContent = "Copied"; setTimeout(function () { $("copyBtn").textContent = "Copy JSON"; }, 1200);
+    });
+  });
+  run();
+})();
+</script>
+</body>
+</html>
