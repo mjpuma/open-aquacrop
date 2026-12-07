@@ -15,7 +15,7 @@ converts season outcomes into food-system production shocks.
 
 It was developed within the **Food for Humanity Initiative** at the **Columbia
 Climate School** to connect daily agro-hydrological stress (root-zone soil moisture
-depletion, actual evapotranspiration $ET_a$, and compound heat and drought anomalies)
+depletion, actual evapotranspiration $`ET_a`$, and compound heat and drought anomalies)
 to national and global food-system shock propagation models
 (`FoodShockCascadeModel` / `FSC-WorldModelers`). Its small, pure-Python core also
 makes it usable as a teaching tool and as a Model Context Protocol (MCP) or LLM
@@ -40,15 +40,15 @@ tool-calling engine.
 
 | Component | Implementation |
 |---|---|
-| Soil water | 10 equal compartments; USDA-SCS curve-number runoff with antecedent-moisture adjustment; exponential gravity drainage with $\tau = 0.0866\,K_{sat}^{0.35}$; deep percolation |
-| Phenology | Thermal time (FAO-66 Method 3) with $T_{base}$ / $T_{upper}$; linear root deepening |
+| Soil water | 10 equal compartments; USDA-SCS curve-number runoff with antecedent-moisture adjustment; exponential gravity drainage with $`\tau = 0.0866\,K_{sat}^{0.35}`$; deep percolation |
+| Phenology | Thermal time (FAO-66 Method 3) with $`T_{base}`$ / $`T_{upper}`$; linear root deepening |
 | Canopy | Exponential and logistic growth, stress-accelerated senescence (Steduto et al., 2009) |
-| Stress | $K_{s,exp}$, $K_{s,sto}$, $K_{s,sen}$ (Hsiao et al., 2009 shape curves), cold transpiration stress, salinity ($EC_e$) osmotic stress, heat-induced pollination failure |
-| ET partitioning | Micro-advection $CC^*$; transpiration with 40-30-20-10 root uptake; Stage 1 / Stage 2 soil evaporation with mulch ($\alpha_m = 0.5$) and wetted fraction |
-| Growth and yield | $ET_o$- and CO₂-normalised water productivity $WP^*$ (CO₂ response after Vanuytrecht et al.); harvest index build-up; $Y = B \cdot HI$ |
+| Stress | $`K_{s,exp}`$, $`K_{s,sto}`$, $`K_{s,sen}`$ (Hsiao et al., 2009 shape curves), cold transpiration stress, salinity ($`EC_e`$) osmotic stress, heat-induced pollination failure |
+| ET partitioning | Micro-advection $`CC^*`$; transpiration with 40-30-20-10 root uptake; Stage 1 / Stage 2 soil evaporation with mulch ($`\alpha_m = 0.5`$) and wetted fraction |
+| Growth and yield | $`ET_o`$- and CO₂-normalised water productivity $`WP^*`$ (CO₂ response after Vanuytrecht et al.); harvest index build-up; $`Y = B \cdot HI`$ |
 | Management | `rainfed`, `net_requirement`, `deficit_50` irrigation; mulch; wetted fraction; soil fertility; salinity |
 | Coupling | `simulate_shock_scenario()` emits JSON-serialisable `fsc-shock-v1` records |
-| Verification | Daily mass-balance closure < 1e-6 mm and $0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}$ asserted for every preset combination; JS/Python parity test |
+| Verification | Daily mass-balance closure < 1e-6 mm and $`0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}`$ asserted for every preset combination; JS/Python parity test |
 
 Presets: crops `maize`, `wheat`, `rice`, `sorghum` (each paired with a regional
 synthetic climate in `CLIMATE_PRESETS`); soils `silt_loam`, `sandy_loam`, `clay_loam`.
@@ -93,7 +93,7 @@ sowing date.
 
 `simulate_shock_scenario()` runs a baseline and a scenario season and returns an
 `fsc-shock-v1` record whose fractional production shock
-$(Y_{\text{scen}} - Y_{\text{base}})/Y_{\text{base}}$ can be passed directly to
+$`(Y_{\text{scen}} - Y_{\text{base}})/Y_{\text{base}}`$ can be passed directly to
 food-system shock propagation models (assuming unchanged harvested area).
 
 ```python
@@ -173,7 +173,7 @@ AGENTS.md                    physical invariants for AI coding agents
 | Item | Status |
 |---|---|
 | Daily soil-water mass-balance closure (< 1e-6 mm, all presets) | Verified by unit tests (errors ~1e-13 mm) |
-| Compartment bounds $0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}$ | Verified by unit tests |
+| Compartment bounds $`0.5\,\theta_{PWP} \le \theta \le \theta_{SAT}`$ | Verified by unit tests |
 | Python / JavaScript parity | Verified by unit test (when Node.js is available) |
 | Benchmark harness vs official FAO AquaCrop output ([`benchmarks/`](benchmarks/README.md)) | Added: runs and reports, agreement not yet achieved |
 | Benchmark: Tunis wheat, FAO Training Handbook Ex. 7.1-7.6 (AquaCrop 6.1, 22-23 seasons each) | Phenology and forcing match; yield bias −50 % to +15 % ([results](benchmarks/RESULTS.md)) |
