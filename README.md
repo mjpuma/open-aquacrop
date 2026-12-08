@@ -1,42 +1,29 @@
 # open-aquacrop
 
+<img src="assets/open-aquacrop-logo.webp" alt="open-aquacrop logo" width="192">
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Formulation](https://img.shields.io/badge/docs-Mathematical%20Formulation-informational.svg)](docs/FORMULATION.md)
-[![Web demo](https://img.shields.io/badge/demo-Interactive%20Web%20Studio-brightgreen.svg)](https://mjpuma.github.io/open-aquacrop/)
-[![Validation status](https://img.shields.io/badge/validation-Alpha%20%2F%20Unverified%20against%20FAO%20AquaCrop%20v7.x%20.OUT-orange.svg)](#validation-status-and-roadmap)
-![Python](https://img.shields.io/badge/python-3.9%2B%20%7C%20stdlib%20only-blue.svg)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](#installation)
+[![Status: Alpha](https://img.shields.io/badge/Status-Alpha-orange.svg)](#validation-status-and-roadmap)
 
-**open-aquacrop** is a dependency-free, clean-room implementation of the daily
-crop-water productivity model described in **FAO Irrigation and Drainage Paper
-No. 66** (Steduto et al., 2012), known as AquaCrop. It simulates a 10-compartment
-soil water balance, thermal-time phenology, canopy development, water, cold, heat
-and salinity stress, transpiration-driven biomass growth and harvest index, and
-converts season outcomes into food-system production shocks.
+**open-aquacrop** is an open-source crop model based on the equations published for FAO AquaCrop. It estimates how weather, soil moisture and irrigation affect crop growth and yield over a growing season.
 
-It was developed within the **Food for Humanity Initiative** at the **Columbia
-Climate School** to connect daily agro-hydrological stress (root-zone soil moisture
-depletion, actual evapotranspiration $`ET_a`$, and compound heat and drought anomalies)
-to national and global food-system shock propagation models
-(`FoodShockCascadeModel` / `FSC-WorldModelers`). Its small, pure-Python core also
-makes it usable as a teaching tool and as a Model Context Protocol (MCP) or LLM
-tool-calling engine.
+The model tracks rainfall, runoff, soil water, evaporation and crop transpiration each day. It then estimates how water shortages, temperature extremes and salinity affect canopy growth, biomass and harvestable yield. Users can compare a normal growing season with a drought, heat wave or different irrigation strategy.
 
-- **Mathematical specification:** [`docs/FORMULATION.md`](docs/FORMULATION.md) (LaTeX, ready for manuscript methods and appendices)
-- **Interactive web studio:** <https://mjpuma.github.io/open-aquacrop/> (`index.html`, the same physics ported to JavaScript)
-- **Guidance for AI coding agents:** [`AGENTS.md`](AGENTS.md)
+The software was developed within the **Food for Humanity Initiative at the Columbia Climate School** for research and teaching. One research application is to estimate crop yield losses under extreme weather and use those estimates as inputs to food trade and food-security models, including the [Food Shock Cascade Model](https://github.com/mjpuma/FoodShockCascadeModel).
+
+## Getting started
+
+- **[Run the model in your browser](https://mjpuma.github.io/open-aquacrop/).** Choose a crop, soil and weather scenario, then compare simulated growth and yield. No installation is needed.
+- **[Run the Python model](#installation).** The engine uses Python 3.9 or later and requires no external Python packages.
+- **[Read the model equations](docs/FORMULATION.md).** The mathematical formulation documents the equations, assumptions, references and differences from official AquaCrop.
+
+The model includes illustrative presets for maize, wheat, rice and sorghum and three soil types. It can also accept daily weather data supplied by the user.
 
 > [!IMPORTANT]
-> **Scientific disclaimer.** open-aquacrop is an *independent* implementation
-> written from the equations published in FAO Paper No. 66 and the associated
-> peer-reviewed literature. It is **not affiliated with, endorsed by, or derived
-> from the source code of** the Food and Agriculture Organization of the United
-> Nations (FAO) or the official AquaCrop software. It simplifies several AquaCrop
-> v7 algorithms (listed in [FORMULATION.md §11](docs/FORMULATION.md#11-simplifications-relative-to-fao-aquacrop-and-validation-status)),
-> and its numerical agreement with official FAO AquaCrop has **not** yet been
-> tested. Crop and soil presets are illustrative, not calibrated. Do not use the
-> outputs for operational or policy decisions without independent validation.
+> **Research prototype.** This is an independent implementation of the published model described in FAO Irrigation and Drainage Paper No. 66 (Steduto et al., 2012) and related literature. It is not the official FAO AquaCrop software, is not derived from its source code, and is not endorsed by FAO. Several algorithms are simplified. Internal water-balance tests and Python/JavaScript comparisons are documented below, but numerical agreement with official AquaCrop has not yet been established. Presets are illustrative rather than calibrated; results should not be used for operational or policy decisions without independent validation.
 
-## Features
+## Model components
 
 | Component | Implementation |
 |---|---|
@@ -89,7 +76,7 @@ Weather can also be supplied as a list of dicts with keys `tmin`, `tmax`,
 `precip` and `eto` (FAO-56 reference evapotranspiration, mm d⁻¹), with day 0 the
 sowing date.
 
-## FSC-WorldModelers shock scenarios
+## Connecting crop yield losses to food-system models
 
 `simulate_shock_scenario()` runs a baseline and a scenario season and returns an
 `fsc-shock-v1` record whose fractional production shock
@@ -136,7 +123,7 @@ To build a multi-region shock table, loop over regions with region-specific
 weather and presets and collect the records into a list; each record is plain
 JSON.
 
-## Interactive web studio
+## Browser-based simulator
 
 `index.html` is a single self-contained page (Tailwind CSS and Chart.js from CDNs)
 running the same 10-layer physics in JavaScript. It offers regional crop presets,
@@ -145,9 +132,7 @@ heat, irrigation mode, mulch, CO₂ and initial soil water, and plots baseline v
 scenario canopy cover, root-zone water content, cumulative biomass and yield. The
 current scenario can be copied or downloaded as an `fsc-shock-v1` JSON record.
 
-Open it locally in a browser, or publish it with GitHub Pages (Settings → Pages →
-Deploy from branch `main`, folder `/`), which serves it at
-<https://mjpuma.github.io/open-aquacrop/>.
+Use the [online simulator](https://mjpuma.github.io/open-aquacrop/) or open `index.html` locally in a browser.
 
 The synthetic weather generator uses the same 32-bit `mulberry32` random number
 generator in both languages, so a given seed yields identical weather in Python and
